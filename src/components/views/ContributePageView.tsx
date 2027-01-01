@@ -262,34 +262,34 @@ export const ContributePageView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#041127] via-[#071B3A] to-[#0A2245] text-white pb-36">
+    <div className="min-h-screen zed-obsidian-backdrop text-white pb-36">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 space-y-6">
         {/* Hero */}
-        <section className="rounded-3xl border border-[#4B92FF]/25 bg-gradient-to-br from-[#0A234B]/95 via-[#0F2F60]/90 to-[#071B3A]/95 p-6 sm:p-8 shadow-2xl space-y-4">
+        <section className="rounded-3xl border border-white/10 bg-gradient-to-br from-[#181826] via-[#1B1330] to-[#11111A] p-6 sm:p-8 shadow-2xl space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-2 max-w-xl">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/35 text-rose-200 text-[11px] font-extrabold uppercase tracking-wider">
-                <Heart className="w-3.5 h-3.5 fill-rose-300" /> Support Zedvevo
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D946EF]/20 border border-[#D946EF]/40 text-[#F0ABFC] text-[11px] font-extrabold uppercase tracking-wider">
+                <Heart className="w-3.5 h-3.5 fill-[#F0ABFC]" /> Support Zedvevo
               </span>
               <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-white leading-tight">
                 Contribute to African Music &amp; Creators
               </h1>
-              <p className="text-sm text-blue-100/85 leading-relaxed">
+              <p className="text-sm text-zinc-300 leading-relaxed">
                 Support independent artists, new releases, and platform growth from anywhere in the world using Mobile Money or Visa/Mastercard.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void handleSharePage()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-extrabold transition-colors shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-extrabold transition-colors shrink-0"
             >
-              {shareCopied ? <Check className="w-4 h-4 text-emerald-300" /> : <Share2 className="w-4 h-4 text-[#7AB3FF]" />}
+              {shareCopied ? <Check className="w-4 h-4 text-[#C8F900]" /> : <Share2 className="w-4 h-4 text-[#C8F900]" />}
               {shareCopied ? 'Link Copied!' : 'Share Page'}
             </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
-            <div className="inline-flex items-center gap-2 rounded-xl bg-[#071B3A]/75 border border-white/10 px-3 py-2 font-mono text-[11px] text-blue-100 max-w-full truncate">
+            <div className="inline-flex items-center gap-2 rounded-xl bg-[#0B0B12] border border-white/10 px-3 py-2 font-mono text-[11px] text-zinc-300 max-w-full truncate">
               <span className="truncate">{shareUrl}</span>
               <button
                 type="button"
@@ -299,14 +299,14 @@ export const ContributePageView: React.FC = () => {
                     setTimeout(() => setShareCopied(false), 2400);
                   });
                 }}
-                className="text-[#7AB3FF] hover:text-white shrink-0"
+                className="text-[#C8F900] hover:text-white shrink-0"
                 title="Copy shareable link"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
             </div>
             {summary && summary.totalCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-bold tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-[#C8F900] font-bold tabular-nums">
                 <Sparkles className="w-3.5 h-3.5" />
                 {summary.totalCount} supporters · K{summary.totalZmw.toLocaleString()} ZMW raised
               </span>
@@ -315,28 +315,28 @@ export const ContributePageView: React.FC = () => {
         </section>
 
         {/* Form Card */}
-        <section className="rounded-3xl border border-[#4B92FF]/30 bg-white/[0.06] backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-5">
+        <section className="rounded-3xl border border-white/10 bg-[#11111A]/95 backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-5">
           {phase === 'select' && (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-blue-100 mb-1.5">Country &amp; Currency</label>
-                <div className="flex items-center gap-2 bg-[#071B3A]/85 border border-white/20 rounded-xl px-3.5 py-2.5">
-                  <Globe className="w-4 h-4 text-[#6BA8FF] shrink-0" />
+                <label className="block text-xs font-bold text-zinc-300 mb-1.5">Country &amp; Currency</label>
+                <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5">
+                  <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                   <select
                     value={selectedCountry.code}
                     onChange={(e) => handleCountryChange(e.target.value)}
                     className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none"
                   >
-                    <optgroup label="African Countries" className="text-[#071B3A]">
+                    <optgroup label="African Countries" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
-                        <option key={c.code} value={c.code} className="text-[#071B3A]">
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="International" className="text-[#071B3A]">
+                    <optgroup label="International" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
-                        <option key={c.code} value={c.code} className="text-[#071B3A]">
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
@@ -346,7 +346,7 @@ export const ContributePageView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-blue-100 mb-1.5">
+                <label className="block text-xs font-bold text-zinc-300 mb-1.5">
                   Contribution Amount ({selectedCountry.currency})
                 </label>
                 <div className="flex flex-wrap gap-2 mb-2.5">
@@ -357,7 +357,7 @@ export const ContributePageView: React.FC = () => {
                         key={zmw}
                         type="button"
                         onClick={() => setAmountInput(String(localPreset))}
-                        className="px-3 py-1.5 rounded-xl bg-[#071B3A]/80 hover:bg-[#236BCE]/35 border border-white/15 text-xs font-bold text-blue-100 tabular-nums"
+                        className="px-3 py-1.5 rounded-full bg-[#151520] hover:bg-[#C8F900] hover:text-[#05050A] border border-white/15 text-xs font-bold text-zinc-200 tabular-nums transition-colors"
                       >
                         {selectedCountry.symbol}
                         {localPreset}
@@ -372,10 +372,10 @@ export const ContributePageView: React.FC = () => {
                   required
                   value={amountInput}
                   onChange={(e) => setAmountInput(e.target.value)}
-                  className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-4 py-3 text-lg font-extrabold text-white tabular-nums focus:outline-none focus:border-[#4B92FF]"
+                  className="w-full rounded-xl bg-[#151520] border border-white/15 px-4 py-3 text-lg font-extrabold text-white tabular-nums focus:outline-none focus:border-[#C8F900]"
                 />
                 {!isZm && validLocal > 0 && (
-                  <p className="text-[11px] text-sky-200 mt-1 tabular-nums">
+                  <p className="text-[11px] text-zinc-400 mt-1 tabular-nums">
                     Processed securely as ≈ K{approxZmw.toLocaleString()} ZMW via Mobile Money or Visa/Mastercard.
                   </p>
                 )}
@@ -386,10 +386,10 @@ export const ContributePageView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPayMethod('mobile_money')}
-                  className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 ${
+                  className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 transition-colors ${
                     payMethod === 'mobile_money'
-                      ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                      : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
+                      ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                      : 'bg-[#151520] border-white/15 text-zinc-300'
                   }`}
                 >
                   <Smartphone className="w-4 h-4" /> Mobile Money
@@ -397,10 +397,10 @@ export const ContributePageView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPayMethod('card')}
-                  className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 ${
+                  className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 transition-colors ${
                     payMethod === 'card'
-                      ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                      : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
+                      ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                      : 'bg-[#151520] border-white/15 text-zinc-300'
                   }`}
                 >
                   <CreditCard className="w-4 h-4" /> Visa / Mastercard
@@ -415,14 +415,14 @@ export const ContributePageView: React.FC = () => {
                         key={net.name}
                         type="button"
                         onClick={() => setNetwork(net.name)}
-                        className={`p-2.5 rounded-xl border text-left ${
+                        className={`p-2.5 rounded-xl border text-left transition-colors ${
                           network === net.name
-                            ? 'bg-[#236BCE]/35 border-[#6BA8FF] text-white'
-                            : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
+                            ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                            : 'bg-[#151520] border-white/10 text-zinc-300'
                         }`}
                       >
                         <p className="text-xs font-extrabold">{net.name.replace(' Mobile Money', '').replace(' Money', '')}</p>
-                        <p className="text-[10px] text-blue-200/70">{net.hint}</p>
+                        <p className="text-[10px] text-zinc-400">{net.hint}</p>
                       </button>
                     ))}
                   </div>
@@ -437,14 +437,14 @@ export const ContributePageView: React.FC = () => {
                       if (detected) setNetwork(detected);
                     }}
                     placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-4 py-3 text-sm text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="text"
                     value={supporterName}
                     onChange={(e) => setSupporterName(e.target.value)}
                     placeholder="Your name (optional)"
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-4 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-4 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               ) : (
@@ -455,7 +455,7 @@ export const ContributePageView: React.FC = () => {
                     value={supporterName}
                     onChange={(e) => setSupporterName(e.target.value)}
                     placeholder="Cardholder full name"
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="email"
@@ -463,7 +463,7 @@ export const ContributePageView: React.FC = () => {
                     value={cardEmail}
                     onChange={(e) => setCardEmail(e.target.value)}
                     placeholder="Billing email address"
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="tel"
@@ -471,16 +471,16 @@ export const ContributePageView: React.FC = () => {
                     value={cardPhone}
                     onChange={(e) => setCardPhone(e.target.value)}
                     placeholder={`Phone (${selectedCountry.dialCode})`}
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="text"
                     value={cardCity}
                     onChange={(e) => setCardCity(e.target.value)}
                     placeholder="Billing city"
-                    className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
-                  <p className="sm:col-span-2 text-[11px] text-blue-100/80 bg-[#071B3A]/70 border border-[#4B92FF]/25 rounded-xl px-3 py-2">
+                  <p className="sm:col-span-2 text-[11px] text-zinc-300 bg-[#151520] border border-white/10 rounded-xl px-3 py-2">
                     For your security, <strong>card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never collected or stored on Zedvevo.
                   </p>
                 </div>
@@ -492,7 +492,7 @@ export const ContributePageView: React.FC = () => {
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Short message of support (optional)"
                 maxLength={200}
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
 
               {errorMsg && (
@@ -504,9 +504,9 @@ export const ContributePageView: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full py-4 rounded-2xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5BB3] hover:to-[#2563EB] text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-xl transition-all"
+                className="w-full py-4 rounded-full zed-btn-gold font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-xl transition-all"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                <ShieldCheck className="w-4 h-4 text-[#05050A]" />
                 Contribute {validLocal > 0 ? formatLocalAmount(validLocal, selectedCountry) : ''}
               </button>
             </form>
@@ -514,38 +514,38 @@ export const ContributePageView: React.FC = () => {
 
           {phase === 'initiating' && (
             <div className="py-10 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-[#6BA8FF] animate-spin mx-auto" />
+              <RefreshCw className="w-8 h-8 text-[#C8F900] animate-spin mx-auto" />
               <p className="font-bold text-sm text-white">Starting secure Lipila checkout...</p>
             </div>
           )}
 
           {phase === 'awaiting' && (
             <div className="py-6 text-center space-y-4">
-              <RefreshCw className="w-9 h-9 text-amber-300 animate-spin mx-auto" />
+              <RefreshCw className="w-9 h-9 text-[#C8F900] animate-spin mx-auto" />
               <h3 className="font-display text-xl font-extrabold text-white">
                 {checkoutUrl ? 'Complete Your Card Payment' : 'Approve on Your Phone'}
               </h3>
-              <p className="text-xs text-blue-100/85 max-w-md mx-auto leading-relaxed">{instructions}</p>
+              <p className="text-xs text-zinc-300 max-w-md mx-auto leading-relaxed">{instructions}</p>
               {checkoutUrl && (
                 <a
                   href={checkoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold text-xs shadow-lg"
+                  className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-6 py-3.5 rounded-full zed-btn-gold font-extrabold text-xs shadow-lg"
                 >
                   <CreditCard className="w-4 h-4" />
                   <span>Enter Card Number, Expiry &amp; CVV</span>
                   <ExternalLink className="w-4 h-4" />
                 </a>
               )}
-              <p className="text-xs font-mono text-blue-200/75">
+              <p className="text-xs font-mono text-zinc-400">
                 Ref: {paymentRef} · Checking in real time ({elapsedSec}s)
               </p>
               <div className="flex flex-wrap gap-2 justify-center">
                 <button
                   type="button"
                   onClick={() => void checkStatus(paymentRef)}
-                  className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold"
+                  className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold"
                 >
                   Check Now
                 </button>
@@ -555,7 +555,7 @@ export const ContributePageView: React.FC = () => {
                     setPhase('select');
                     setErrorMsg('');
                   }}
-                  className="px-4 py-2 rounded-xl bg-white/5 border border-white/20 text-blue-100 text-xs font-semibold"
+                  className="px-4 py-2 rounded-full bg-white/5 border border-white/20 text-zinc-300 text-xs font-semibold"
                 >
                   New Attempt
                 </button>
@@ -565,9 +565,9 @@ export const ContributePageView: React.FC = () => {
 
           {phase === 'paid' && (
             <div className="py-10 text-center space-y-4">
-              <CheckCircle2 className="w-14 h-14 text-emerald-400 mx-auto" />
+              <CheckCircle2 className="w-14 h-14 text-[#C8F900] mx-auto" />
               <h3 className="font-display text-2xl font-extrabold text-white">Thank You for Supporting Zedvevo!</h3>
-              <p className="text-sm text-blue-100/85">
+              <p className="text-sm text-zinc-300">
                 Your contribution of {formatLocalAmount(validLocal, selectedCountry)} was confirmed in real time.
               </p>
               <button
@@ -576,7 +576,7 @@ export const ContributePageView: React.FC = () => {
                   paidRef.current = false;
                   setPhase('select');
                 }}
-                className="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#041127] font-extrabold text-xs"
+                className="px-6 py-3 rounded-full zed-btn-gold font-extrabold text-xs"
               >
                 Make Another Contribution
               </button>
@@ -594,7 +594,7 @@ export const ContributePageView: React.FC = () => {
                   setPhase('select');
                   setErrorMsg('');
                 }}
-                className="px-6 py-3 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold text-xs"
+                className="px-6 py-3 rounded-full zed-btn-gold font-extrabold text-xs"
               >
                 Try Again
               </button>

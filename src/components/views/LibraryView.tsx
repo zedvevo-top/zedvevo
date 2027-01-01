@@ -23,6 +23,7 @@ import { SmartImage } from '../SmartImage';
 import { formatFollowersMetric } from '../../utils/formatMetrics';
 import { formatBytes } from '../../services/downloadMetaService';
 import { isZedvevoHostedMediaUrl } from '../../utils/mediaMetadata';
+import { formatTimeAgo } from '../../utils/relativeTime';
 
 interface LibraryViewProps {
   setActiveTab: (tab: string) => void;
@@ -124,10 +125,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2.5">
-            <Library className="w-7 h-7 text-[#236BCE]" /> Your Library
+          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-white flex items-center gap-2.5">
+            <Library className="w-7 h-7 text-[#C8F900]" /> Your Library
           </h2>
-          <p className="text-sm text-[#5A6B82] mt-1">
+          <p className="text-sm text-zinc-400 mt-1">
             Followed artists, liked songs, albums, podcasts, playlists, branded MP3 downloads, and saved videos.
           </p>
         </div>
@@ -136,7 +137,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <button
             type="button"
             onClick={() => openAuthModal('login')}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-2xl text-xs w-max"
+            className="zed-btn-icon font-extrabold px-5 py-2.5 rounded-2xl text-xs w-max"
           >
             Sign In to Sync Library
           </button>
@@ -146,9 +147,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <AdSlot placement="library" />
 
       {statusMsg && (
-        <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-2.5 rounded-2xl text-xs font-semibold flex justify-between">
+        <div className="bg-[#151524] border border-[#C8F900]/35 text-white px-4 py-2.5 rounded-2xl text-xs font-semibold flex justify-between">
           <span>{statusMsg}</span>
-          <button type="button" onClick={() => setStatusMsg('')} className="text-[#236BCE] font-bold">
+          <button type="button" onClick={() => setStatusMsg('')} className="text-[#C8F900] font-bold">
             Close
           </button>
         </div>
@@ -175,10 +176,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+              className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
                 tab === item.id
-                  ? 'bg-[#071B3A] text-white'
-                  : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                  ? 'zed-btn-icon text-white'
+                  : 'bg-[#151520] text-zinc-300 hover:text-white border border-white/10'
               }`}
             >
               <Icon className="w-3.5 h-3.5" /> {item.label}
@@ -191,7 +192,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {tab === 'followed' && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {followedProfiles.length === 0 ? (
-            <div className="col-span-full ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="col-span-full ios-card p-8 text-center text-xs text-zinc-400">
               You have not followed any artists or creators yet.
             </div>
           ) : (
@@ -202,25 +203,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   onClick={() => onSelectArtist(person.uid)}
                   className="text-left block w-full"
                 >
-                  <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
+                  <div className="aspect-square rounded-2xl overflow-hidden bg-[#181826] mb-2.5">
                     {person.avatarUrl ? (
                       <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-full h-full object-cover" />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-[#071B3A] text-white text-2xl font-bold">
+                      <div className="w-full h-full flex items-center justify-center bg-[#9333EA] text-white text-2xl font-bold">
                         {person.displayName.charAt(0).toUpperCase()}
                       </div>
                     )}
                   </div>
-                  <h4 className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
+                  <h4 className="font-bold text-sm text-white truncate flex items-center gap-1">
                     {person.displayName}
                     {person.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                   </h4>
-                  <p className="text-xs text-[#5A6B82] tabular-nums">{formatFollowersMetric(person.followersCount)}</p>
+                  <p className="text-xs text-zinc-400 tabular-nums">{formatFollowersMetric(person.followersCount)}</p>
                 </button>
                 <button
                   type="button"
                   onClick={() => void toggleFollowArtist(person.uid)}
-                  className="mt-3 w-full py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold hover:bg-[#DCEAFE]"
+                  className="mt-3 w-full py-1.5 rounded-xl bg-white/10 text-zinc-200 text-xs font-bold hover:bg-white/15"
                 >
                   Unfollow
                 </button>
@@ -234,7 +235,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {tab === 'liked_albums' && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
           {likedAlbumsList.length === 0 ? (
-            <div className="col-span-full ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="col-span-full ios-card p-8 text-center text-xs text-zinc-400">
               Tap the heart icon on any album to save it here.
             </div>
           ) : (
@@ -253,8 +254,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   fallbackType="music"
                   className="aspect-square w-full rounded-2xl object-cover mb-2.5"
                 />
-                <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
-                <p className="text-xs text-[#5A6B82] truncate">{album.artistName}</p>
+                <h4 className="font-bold text-sm text-white truncate">{album.title}</h4>
+                <p className="text-xs text-zinc-400 truncate">{album.artistName}</p>
               </button>
             ))
           )}
@@ -265,7 +266,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {tab === 'liked_podcasts' && (
         <div className="space-y-4">
           {likedShowsList.length === 0 && likedEpisodesList.length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="ios-card p-8 text-center text-xs text-zinc-400">
               Like shows or podcast episodes in Podcast by Zedvevo to save them here.
             </div>
           ) : (
@@ -280,8 +281,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       className="text-left ios-card p-3 card-3d"
                     >
                       <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" className="aspect-square w-full rounded-2xl object-cover mb-2" />
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">{show.hostName}</p>
+                      <h4 className="font-bold text-sm text-white truncate">{show.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">{show.hostName}</p>
                     </button>
                   ))}
                 </div>
@@ -297,10 +298,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     >
                       <SmartImage src={ep.coverUrl} alt={ep.title} fallbackType="music" className="w-12 h-12 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0 flex-1">
-                        <h4 className="font-bold text-sm text-[#071B3A] truncate">{ep.title}</h4>
-                        <p className="text-xs text-[#5A6B82] truncate">{ep.podcastTitle} · {ep.duration}</p>
+                        <h4 className="font-bold text-sm text-white truncate">{ep.title}</h4>
+                        <p className="text-xs text-zinc-400 truncate">{ep.podcastTitle} · {ep.duration}</p>
                       </div>
-                      <Play className="w-4 h-4 text-[#236BCE] shrink-0 fill-current" />
+                      <Play className="w-4 h-4 text-[#C8F900] shrink-0 fill-current" />
                     </button>
                   ))}
                 </div>
@@ -323,25 +324,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               value={newPlTitle}
               onChange={(e) => setNewPlTitle(e.target.value)}
               placeholder="New playlist name..."
-              className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-[#236BCE]"
+              className="flex-1 bg-[#181826] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <input
               type="text"
               value={newPlDesc}
               onChange={(e) => setNewPlDesc(e.target.value)}
               placeholder="Optional description..."
-              className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-[#236BCE]"
+              className="flex-1 bg-[#181826] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="submit"
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+              className="zed-btn-icon font-extrabold px-5 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" /> Create Playlist
             </button>
           </form>
 
           {visiblePlaylists.length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="ios-card p-8 text-center text-xs text-zinc-400">
               No playlists yet. Create your first playlist above or add songs from Zedvevo Music.
             </div>
           ) : (
@@ -352,8 +353,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <div key={pl.id} className="ios-card p-5 card-3d space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <h4 className="font-bold text-base text-[#071B3A] truncate">{pl.title}</h4>
-                        <p className="text-xs text-[#5A6B82]">
+                        <h4 className="font-bold text-base text-white truncate">{pl.title}</h4>
+                        <p className="text-xs text-zinc-400">
                           {pl.trackIds.length} songs · {pl.isPublic ? 'Public' : 'Private'}
                         </p>
                       </div>
@@ -382,7 +383,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 // Ignore cancel
                               }
                             }}
-                            className="w-9 h-9 rounded-xl bg-[#F5F7FA] text-[#5A6B82] hover:text-[#236BCE] flex items-center justify-center"
+                            className="w-9 h-9 rounded-xl bg-[#181826] text-zinc-400 hover:text-[#C8F900] flex items-center justify-center"
                             title="Share public playlist"
                           >
                             <Share2 className="w-4 h-4" />
@@ -392,7 +393,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           type="button"
                           disabled={plTracks.length === 0}
                           onClick={() => plTracks.length > 0 && playTrack(plTracks[0], plTracks)}
-                          className="w-9 h-9 rounded-xl bg-[#071B3A] text-white flex items-center justify-center disabled:opacity-40"
+                          className="w-9 h-9 rounded-xl zed-btn-icon text-[#FDE047] flex items-center justify-center disabled:opacity-40"
                         >
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </button>
@@ -400,7 +401,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           <button
                             type="button"
                             onClick={() => deletePlaylist(pl.id)}
-                            className="w-9 h-9 rounded-xl bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A] flex items-center justify-center"
+                            className="w-9 h-9 rounded-xl bg-[#181826] text-zinc-400 hover:text-white flex items-center justify-center"
                             title="Delete playlist"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -410,20 +411,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </div>
 
                     {plTracks.length === 0 ? (
-                      <p className="text-xs text-[#5A6B82]">No tracks added yet.</p>
+                      <p className="text-xs text-zinc-400">No tracks added yet.</p>
                     ) : (
                       <div className="space-y-1.5">
                         {plTracks.map((pt) => (
                           <div
                             key={pt.id}
-                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#F5F7FA] text-xs"
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#181826] text-xs"
                           >
                             <button
                               type="button"
                               onClick={() => playTrack(pt, plTracks)}
-                              className="flex items-center gap-2 min-w-0 flex-1 text-left font-semibold text-[#071B3A] hover:text-[#236BCE]"
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left font-semibold text-white hover:text-[#C8F900]"
                             >
-                              <Play className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
+                              <Play className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
                               <span className="truncate">
                                 {pt.title} — {pt.artistName}
                               </span>
@@ -432,7 +433,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => removeTrackFromPlaylist(pl.id, pt.id)}
-                                className="text-[#5A6B82] hover:text-[#071B3A] p-1"
+                                className="text-zinc-400 hover:text-white p-1"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -453,7 +454,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {(tab === 'favourites' || tab === 'recent') && (
         <div className="space-y-2.5">
           {(tab === 'favourites' ? favouriteTracks : recentTracks).length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="ios-card p-8 text-center text-xs text-zinc-400">
               {tab === 'favourites'
                 ? 'Tap the heart button on any song to save it to Liked Songs.'
                 : 'Songs you listen to will appear here.'}
@@ -478,13 +479,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="w-12 h-12 rounded-xl object-cover shrink-0"
                   />
                   <div className="min-w-0">
-                    <h4 className="font-bold text-sm text-[#071B3A] truncate">{track.title}</h4>
+                    <h4 className="font-bold text-sm text-white truncate">{track.title}</h4>
                     <p
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectArtist(track.artistId);
                       }}
-                      className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate"
+                      className="text-xs text-zinc-400 hover:text-[#C8F900] truncate"
                     >
                       {track.artistName} · {track.genre}
                     </p>
@@ -510,7 +511,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       downloadPermitted: track.downloadPermitted,
                     })
                   }
-                  className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-[#F5F7FA] text-[#071B3A] hover:bg-[#EDF3FC] flex items-center justify-center"
+                  className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-[#181826] text-zinc-200 hover:text-[#C8F900] hover:bg-white/10 flex items-center justify-center"
                   title="Open Download Center"
                 >
                   <Download className="w-4 h-4" />
@@ -525,7 +526,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {tab === 'downloads' && (
         <div className="space-y-2.5">
           {downloadRecords.length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="ios-card p-8 text-center text-xs text-zinc-400">
               Your completed MP3, MP4, and original quality downloads appear here.
             </div>
           ) : (
@@ -539,23 +540,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               const statusLabel = dl.status === 'failed' ? 'Failed' : isExpired ? 'Expired' : 'Completed';
               const statusClass =
                 dl.status === 'failed'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-400/30'
                   : isExpired
-                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200';
-              const createdRaw = dl.createdAt as { toDate?: () => Date; seconds?: number } | string | number | undefined;
-              const createdDate =
-                createdRaw && typeof createdRaw === 'object' && typeof createdRaw.toDate === 'function'
-                  ? createdRaw.toDate()
-                  : createdRaw && typeof createdRaw === 'object' && typeof createdRaw.seconds === 'number'
-                    ? new Date(createdRaw.seconds * 1000)
-                    : createdRaw
-                      ? new Date(createdRaw as string | number)
-                      : null;
-              const formattedDate =
-                createdDate && !Number.isNaN(createdDate.getTime())
-                  ? createdDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-                  : '';
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                    : 'bg-[#C8F900]/15 text-[#C8F900] border-[#C8F900]/30';
+              const formattedDate = formatTimeAgo(dl.createdAt);
               const sourceAvailable = Boolean(
                 foundTrack
                   ? (foundTrack.brandedAudioUrl || foundTrack.originalAudioUrl || foundTrack.audioUrl) &&
@@ -574,15 +563,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate max-w-full">{dl.trackTitle}</h4>
-                      <span className="px-2 py-0.5 rounded-md bg-[#EDF3FC] text-[#236BCE] text-[10px] font-extrabold uppercase">
+                      <h4 className="font-bold text-sm text-white truncate max-w-full">{dl.trackTitle}</h4>
+                      <span className="px-2 py-0.5 rounded-md bg-[#D946EF]/20 text-[#F0ABFC] text-[10px] font-extrabold uppercase">
                         {fmtLabel}
                       </span>
                       <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${statusClass}`}>
                         {statusLabel}
                       </span>
                     </div>
-                    <p className="text-xs text-[#5A6B82] truncate">
+                    <p className="text-xs text-zinc-400 truncate">
                       {dl.artistName}
                       {dl.quality ? ` · ${dl.quality}` : ''}
                       {dl.fileSize ? ` · ${formatBytes(dl.fileSize)}` : ''}
@@ -594,9 +583,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => playTrack(foundTrack, tracks)}
-                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        className="min-h-[38px] px-3.5 py-2 rounded-xl zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1.5"
                       >
-                        <Play className="w-3.5 h-3.5 fill-current" /> Play
+                        <Play className="w-3.5 h-3.5 fill-current text-[#FDE047]" /> Play
                       </button>
                     )}
                     {sourceAvailable && !isExpired && dl.status !== 'failed' && (
@@ -634,9 +623,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             });
                           }
                         }}
-                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCE8FA] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#181826] hover:bg-white/10 border border-white/10 text-white text-xs font-bold inline-flex items-center gap-1.5"
                       >
-                        <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Download Again
+                        <Download className="w-3.5 h-3.5 text-[#C8F900]" /> Download Again
                       </button>
                     )}
                   </div>
@@ -672,7 +661,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
             if (items.length === 0) {
               return (
-                <div className="col-span-full ios-card p-8 text-center text-xs text-[#5A6B82]">
+                <div className="col-span-full ios-card p-8 text-center text-xs text-zinc-400">
                   No videos recorded in this section yet.
                 </div>
               );
@@ -706,7 +695,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 }}
                 className="text-left ios-card overflow-hidden card-3d"
               >
-                <div className="aspect-video bg-[#071B3A]">
+                <div className="aspect-video bg-[#0B0B12]">
                   <SmartImage
                     src={item.thumbnailUrl}
                     variant="landscape"
@@ -717,8 +706,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   />
                 </div>
                 <div className="p-3.5">
-                  <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{item.title}</h4>
-                  <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{item.artistName}</p>
+                  <h4 className="font-bold text-sm text-white line-clamp-1">{item.title}</h4>
+                  <p className="text-xs text-zinc-400 mt-0.5 truncate">{item.artistName}</p>
                 </div>
               </button>
             ));

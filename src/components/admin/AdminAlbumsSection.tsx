@@ -98,28 +98,28 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
     <div className="space-y-6">
       <div className="ios-card p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Disc3 className="w-5 h-5 text-[#236BCE]" /> Album &amp; EP Management
+          <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+            <Disc3 className="w-5 h-5 text-[#C8F900]" /> Album &amp; EP Management
           </h3>
-          <p className="text-xs text-[#5A6B82]">
-            Artists pay <strong>K{summary.albumFeeZmw} ZMW once per album</strong> via Lipila. Administrators always publish <strong>FREE (K0)</strong>.
+          <p className="text-xs text-zinc-400">
+            Artists pay <strong className="text-white">K{summary.albumFeeZmw} ZMW once per album</strong> via Lipila. Administrators always publish <strong className="text-[#C8F900]">FREE (K0)</strong>.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <form onSubmit={handleSaveAlbumPrice} className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5">
-            <label className="text-[11px] font-bold text-[#071B3A] whitespace-nowrap">Price (ZMW):</label>
+          <form onSubmit={handleSaveAlbumPrice} className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-2.5 py-1.5">
+            <label className="text-[11px] font-bold text-white whitespace-nowrap">Price (ZMW):</label>
             <input
               type="number"
               min={0}
               step="1"
               value={priceInput}
               onChange={(e) => setPriceInput(e.target.value)}
-              className="w-20 bg-white border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-extrabold text-[#142238]"
+              className="w-20 bg-[#0B0B12] border border-white/15 rounded-lg px-2 py-1 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="submit"
               disabled={savingPrice}
-              className="px-3 py-1 rounded-lg bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-[11px] font-bold disabled:opacity-60 whitespace-nowrap"
+              className="px-3 py-1 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-[11px] font-extrabold disabled:opacity-60 whitespace-nowrap"
             >
               {savingPrice ? 'Saving...' : 'Save'}
             </button>
@@ -128,37 +128,37 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
             type="button"
             onClick={() => void load()}
             disabled={loading}
-            className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5"
+            className="px-4 py-2 rounded-full bg-[#151520] hover:bg-white/10 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
         </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
-          { label: 'Total Albums', value: summary.totalAlbums, color: 'text-[#071B3A]' },
-          { label: 'Pending Payments', value: summary.pendingAlbums, color: 'text-amber-600' },
-          { label: 'Published Albums', value: summary.publishedAlbums, color: 'text-emerald-700' },
-          { label: summary.albumFeeZmw > 0 ? `Paid (K${summary.albumFeeZmw})` : 'Paid Albums', value: summary.paidAlbums, color: 'text-[#236BCE]' },
-          { label: 'Free Admin Albums', value: summary.freeAdminAlbums, color: 'text-sky-700' },
-          { label: 'Album Revenue', value: `K${summary.revenueZmw.toLocaleString()}`, color: 'text-emerald-700' },
+          { label: 'Total Albums', value: summary.totalAlbums, color: 'text-white' },
+          { label: 'Pending Payments', value: summary.pendingAlbums, color: 'text-amber-300' },
+          { label: 'Published Albums', value: summary.publishedAlbums, color: 'text-emerald-300' },
+          { label: summary.albumFeeZmw > 0 ? `Paid (K${summary.albumFeeZmw})` : 'Paid Albums', value: summary.paidAlbums, color: 'text-[#C8F900]' },
+          { label: 'Free Admin Albums', value: summary.freeAdminAlbums, color: 'text-[#F0ABFC]' },
+          { label: 'Album Revenue', value: `K${summary.revenueZmw.toLocaleString()}`, color: 'text-emerald-300' },
         ].map((kpi) => (
           <div key={kpi.label} className="ios-card p-4">
-            <p className="text-[11px] font-semibold text-[#5A6B82]">{kpi.label}</p>
+            <p className="text-[11px] font-semibold text-zinc-400">{kpi.label}</p>
             <p className={`text-xl font-extrabold mt-1 tabular-nums ${kpi.color}`}>{kpi.value}</p>
           </div>
         ))}
       </div>
 
       <div className="ios-card p-6 space-y-4">
-        <h4 className="font-display text-sm font-extrabold text-[#071B3A]">All Albums &amp; EPs ({albums.length})</h4>
+        <h4 className="font-display text-sm font-extrabold text-white">All Albums &amp; EPs ({albums.length})</h4>
         {albums.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No albums uploaded yet.</p>
+          <p className="text-xs text-zinc-400 py-6 text-center">No albums uploaded yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] uppercase text-[#5A6B82] border-b border-[#DCE6F2]">
+              <thead className="text-[11px] uppercase text-zinc-400 border-b border-white/10">
                 <tr>
                   <th className="py-2 pr-4">Album</th>
                   <th className="py-2 pr-4">Type</th>
@@ -168,7 +168,7 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
                   <th className="py-2 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF3FC]">
+              <tbody className="divide-y divide-white/10">
                 {albums.map((alb) => {
                   const id = String(alb.id || '');
                   const published = alb.isPublished !== false;
@@ -179,30 +179,30 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-2.5">
                           {alb.coverUrl ? (
-                            <img src={String(alb.coverUrl)} alt={String(alb.title || '')} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                            <img src={String(alb.coverUrl)} alt={String(alb.title || '')} className="w-10 h-10 rounded-lg object-cover shrink-0 border border-white/10" />
                           ) : null}
                           <div className="min-w-0">
-                            <p className="font-bold text-[#071B3A] truncate">{String(alb.title || 'Untitled')}</p>
-                            <p className="text-[11px] text-[#5A6B82]">{String(alb.artistName || 'Artist')}</p>
+                            <p className="font-bold text-white truncate">{String(alb.title || 'Untitled')}</p>
+                            <p className="text-[11px] text-zinc-400">{String(alb.artistName || 'Artist')}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 pr-4 whitespace-nowrap font-semibold text-[#142238]">{String(alb.albumType || 'Full Album')}</td>
-                      <td className="py-3 pr-4 tabular-nums">{tracksArr.length}</td>
+                      <td className="py-3 pr-4 whitespace-nowrap font-semibold text-zinc-200">{String(alb.albumType || 'Full Album')}</td>
+                      <td className="py-3 pr-4 tabular-nums text-zinc-200">{tracksArr.length}</td>
                       <td className="py-3 pr-4 whitespace-nowrap">
                         {adminBypass ? (
-                          <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-extrabold uppercase">Admin Free (K0)</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC] text-[10px] font-extrabold uppercase">Admin Free (K0)</span>
                         ) : alb.paymentStatus === 'paid' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">Paid K{Number(alb.amountPaidZmw || 75)}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[10px] font-extrabold uppercase">Paid K{Number(alb.amountPaidZmw || 75)}</span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase">{String(alb.paymentStatus || 'legacy')}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-[10px] font-extrabold uppercase">{String(alb.paymentStatus || 'legacy')}</span>
                         )}
                       </td>
                       <td className="py-3 pr-4 whitespace-nowrap">
                         {published ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-bold"><CheckCircle2 className="w-3.5 h-3.5" /> Published</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-300 font-bold"><CheckCircle2 className="w-3.5 h-3.5" /> Published</span>
                         ) : (
-                          <span className="text-amber-700 font-bold">Hidden</span>
+                          <span className="text-amber-300 font-bold">Hidden</span>
                         )}
                       </td>
                       <td className="py-3 text-right whitespace-nowrap space-x-1.5">
@@ -210,9 +210,9 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
                           type="button"
                           disabled={busyId === id}
                           onClick={() => void handleTogglePublish(id, !published)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#151520] hover:bg-white/10 border border-white/15 text-white text-[11px] font-bold inline-flex items-center gap-1"
                         >
-                          {published ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {published ? <EyeOff className="w-3.5 h-3.5 text-[#C8F900]" /> : <Eye className="w-3.5 h-3.5 text-[#C8F900]" />}
                           {published ? 'Hide' : 'Approve'}
                         </button>
                         <button
@@ -222,7 +222,7 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
                             onSuccess('Album removed.');
                             await load();
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" /> Delete
                         </button>
@@ -238,10 +238,10 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
 
       {transactions.length > 0 && (
         <div className="ios-card p-6 space-y-3">
-          <h4 className="font-display text-sm font-extrabold text-[#071B3A]">Album Payment Ledger ({transactions.length})</h4>
+          <h4 className="font-display text-sm font-extrabold text-white">Album Payment Ledger ({transactions.length})</h4>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] uppercase text-[#5A6B82] border-b border-[#DCE6F2]">
+              <thead className="text-[11px] uppercase text-zinc-400 border-b border-white/10">
                 <tr>
                   <th className="py-2 pr-3">Reference</th>
                   <th className="py-2 pr-3">Album / Artist</th>
@@ -250,17 +250,17 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
                   <th className="py-2 pr-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF3FC]">
+              <tbody className="divide-y divide-white/10">
                 {transactions.slice(0, 40).map((t) => (
                   <tr key={String(t.paymentReference)}>
-                    <td className="py-2.5 pr-3 font-mono text-[11px]">{String(t.paymentReference)}</td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-zinc-300">{String(t.paymentReference)}</td>
                     <td className="py-2.5 pr-3">
-                      <p className="font-bold text-[#071B3A]">{String(t.albumTitle || '')}</p>
-                      <p className="text-[11px] text-[#5A6B82]">{String(t.artistName || '')} · {Number(t.trackCount || 0)} tracks</p>
+                      <p className="font-bold text-white">{String(t.albumTitle || '')}</p>
+                      <p className="text-[11px] text-zinc-400">{String(t.artistName || '')} · {Number(t.trackCount || 0)} tracks</p>
                     </td>
-                    <td className="py-2.5 pr-3 font-bold tabular-nums">K{Number(t.amount || 0)} ZMW</td>
-                    <td className="py-2.5 pr-3 text-[#5A6B82]">{String(t.paymentMethod || '')}</td>
-                    <td className="py-2.5 pr-3 font-bold uppercase text-[10px]">{String(t.status || '')}</td>
+                    <td className="py-2.5 pr-3 font-bold tabular-nums text-[#C8F900]">K{Number(t.amount || 0)} ZMW</td>
+                    <td className="py-2.5 pr-3 text-zinc-400">{String(t.paymentMethod || '')}</td>
+                    <td className="py-2.5 pr-3 font-bold uppercase text-[10px] text-zinc-200">{String(t.status || '')}</td>
                   </tr>
                 ))}
               </tbody>

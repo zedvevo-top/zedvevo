@@ -114,7 +114,56 @@ function mapSupabaseUser(sbUser: SupabaseUser | null | undefined): User | null {
 
 type AuthListener = (user: User | null) => void;
 const authListeners = new Set<AuthListener>();
+type RecoveryListener = () => void;
+const recoveryListeners = new Set<RecoveryListener>();
 let authSubscriptionReady = false;
+let pendingPasswordRecovery = false;
+
+function urlLooksLikeRecovery(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hash = (window.location.hash || '').toLowerCase();
+    const search = (window.location.search || '').toLowerCase();
+    return hash.includes('type=recovery') || search.includes('type=recovery');
+  } catch {
+    return false;
+  }
+}
+
+function clearRecoveryUrlParams(): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    const sensitiveParams = ['code', 'token_hash', 'type', 'access_token', 'refresh_token', 'expires_at', 'expires_in', 'provider_token', 'error', 'error_code', 'error_description'];
+    let changed = false;
+    for (const key of sensitiveParams) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (url.hash && /type=recovery|access_token=|refresh_token=|error_description=/i.test(url.hash)) {
+      url.hash = '';
+      changed = true;
+    }
+    if (changed) {
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {
+    // Ignore history API errors
+  }
+}
+
+function notifyPasswordRecovery(): void {
+  pendingPasswordRecovery = true;
+  for (const listener of Array.from(recoveryListeners)) {
+    try {
+      listener();
+    } catch {
+      // Ignore individual listener errors
+    }
+  }
+}
 
 function setCurrentUser(user: User | null): void {
   auth.currentUser = user;
@@ -129,12 +178,31 @@ function setCurrentUser(user: User | null): void {
 
 function ensureAuthSubscription(): void {
   if (authSubscriptionReady) return;
+  if (urlLooksLikeRecovery()) {
+    pendingPasswordRecovery = true;
+  }
   const client = getSupabaseAuthClient();
   if (!client) return;
   authSubscriptionReady = true;
-  client.auth.onAuthStateChange((_event, session: Session | null) => {
+  client.auth.onAuthStateChange((event, session: Session | null) => {
     setCurrentUser(mapSupabaseUser(session?.user));
+    if (event === 'PASSWORD_RECOVERY') {
+      notifyPasswordRecovery();
+    }
   });
+}
+
+export function onPasswordRecovery(callback: RecoveryListener): () => void {
+  ensureAuthSubscription();
+  recoveryListeners.add(callback);
+  if (pendingPasswordRecovery) {
+    queueMicrotask(() => {
+      if (pendingPasswordRecovery) callback();
+    });
+  }
+  return () => {
+    recoveryListeners.delete(callback);
+  };
 }
 
 let authReadyPromise: Promise<void> | null = null;
@@ -165,29 +233,107 @@ export const auth: AuthClient = {
   authStateReady: () => ensureAuthReady(),
 };
 
-function friendlyAuthError(raw?: string): Error {
+function friendlyAuthError(raw?: string, code?: string, fallback?: string): Error {
   const msg = (raw || '').trim();
   const lower = msg.toLowerCase();
+  const lowerCode = (code || '').trim().toLowerCase();
+
+  const makeErr = (text: string): Error => {
+    const err = new Error(text) as Error & { code?: string };
+    if (code) err.code = code;
+    return err;
+  };
+
   if (lower.includes('invalid login credentials') || lower.includes('invalid credentials')) {
-    return new Error(
+    return makeErr(
       'Invalid email or password. If you previously signed in with Google or before the Supabase migration, tap "Set / Reset Email Password" or create an account.'
     );
   }
   if (lower.includes('email not confirmed')) {
-    return new Error('Please confirm your email address using the link sent to your inbox, then sign in.');
+    return makeErr('Please confirm your email address using the link sent to your inbox, then sign in.');
   }
   if (lower.includes('user already registered') || lower.includes('already been registered')) {
-    return new Error('An account with this email already exists. Please sign in or reset your password.');
+    return makeErr('An account with this email already exists. Please sign in or reset your password.');
   }
-  if (lower.includes('rate limit') || lower.includes('too many requests')) {
-    return new Error('Too many attempts. Please wait a minute and try again.');
+  if (
+    lowerCode === 'over_email_send_rate_limit' ||
+    lower.includes('email rate limit') ||
+    lower.includes('rate limit exceeded')
+  ) {
+    return makeErr(
+      'Password reset email limit reached. Please wait a while before trying again (Supabase limits hourly emails unless custom SMTP is configured).'
+    );
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests') || lowerCode === 'over_request_rate_limit') {
+    return makeErr('Too many attempts. Please wait a few minutes and try again.');
+  }
+  if (
+    msg === '{}' ||
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower.includes('gateway timeout') ||
+    lower.includes('bad gateway') ||
+    lower.includes('service unavailable')
+  ) {
+    return makeErr(
+      'The email server timed out or returned an empty response while sending the email. Check your SMTP host, port (587 TLS / 465 SSL), username, password (or App Password), and Sender Email in Supabase Dashboard → Authentication → SMTP Settings.'
+    );
+  }
+  if (
+    lower.includes('error sending recovery email') ||
+    lower.includes('error sending confirmation') ||
+    lower.includes('error sending magic link') ||
+    lower.includes('smtp')
+  ) {
+    return makeErr(
+      'Could not send the password reset email right now. Please check email / SMTP settings in Supabase Dashboard → Authentication.'
+    );
+  }
+  if (lower.includes('redirect') && (lower.includes('not allowed') || lower.includes('invalid') || lower.includes('uri'))) {
+    return makeErr(
+      'This app URL is not yet allowed in Supabase Auth redirect settings. Add this domain under Supabase Dashboard → Authentication → URL Configuration.'
+    );
+  }
+  if (lower.includes('unable to validate email') || lower.includes('invalid email')) {
+    return makeErr('Please enter a valid email address.');
+  }
+  if (lower.includes('password should be at least') || lower.includes('weak password') || lowerCode === 'weak_password') {
+    return makeErr('Password must be at least 6 characters.');
+  }
+  if (lower.includes('different from the old password') || lowerCode === 'same_password') {
+    return makeErr('New password must be different from your current password.');
+  }
+  if (
+    lower.includes('auth session missing') ||
+    lower.includes('session expired') ||
+    lower.includes('invalid recovery') ||
+    lower.includes('token has expired') ||
+    lowerCode === 'otp_expired'
+  ) {
+    return makeErr('This password reset link has expired or is invalid. Please request a new password reset email.');
+  }
+  if (
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('unable to reach supabase')
+  ) {
+    return makeErr('Network error while connecting to the sign-in service. Check your connection and try again.');
   }
   if (lower.includes('unsupported provider') || lower.includes('provider is not enabled')) {
-    return new Error(
+    return makeErr(
       'Google sign-in is not yet enabled in Supabase Auth. Please sign in with Email & Password, or enable Google in Supabase Dashboard → Authentication → Providers.'
     );
   }
-  return new Error(msg || 'Authentication failed. Please try again.');
+  return makeErr(
+    msg && msg !== '{}' ? msg : fallback || 'Authentication failed. Please try again.'
+  );
+}
+
+function getSafeAuthRedirectUrl(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const origin = window.location.origin;
+  if (!origin || !/^https?:\/\//i.test(origin)) return undefined;
+  return `${origin}/`;
 }
 
 export function onAuthStateChanged(
@@ -238,7 +384,7 @@ export async function signInWithEmailAndPassword(
     password,
   });
   if (error || !data.user) {
-    throw friendlyAuthError(error?.message);
+    throw friendlyAuthError(error?.message, (error as { code?: string } | null)?.code);
   }
   const user = mapSupabaseUser(data.user)!;
   setCurrentUser(user);
@@ -257,7 +403,7 @@ export async function createUserWithEmailAndPassword(
     password,
   });
   if (error || !data.user) {
-    throw friendlyAuthError(error?.message);
+    throw friendlyAuthError(error?.message, (error as { code?: string } | null)?.code);
   }
   const user = mapSupabaseUser(data.user)!;
   if (data.session) {
@@ -270,14 +416,78 @@ export async function sendPasswordResetEmail(
   _authClient: AuthClient,
   email: string
 ): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  const redirectTo = getSafeAuthRedirectUrl();
+
+  // Route through Zedvevo backend first so configured custom SMTP or safe error diagnostics apply
+  let serverReachable = true;
+  try {
+    const res = await fetch('/api/auth/password-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, redirectTo }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      code?: string;
+    };
+    if (res.ok && data.ok) {
+      return;
+    }
+    if (res.status !== 404 || data.code === 'auth/user-not-found') {
+      throw friendlyAuthError(
+        data.error,
+        data.code,
+        'Unable to send password reset email. Check SMTP Settings in Admin -> System Operations or Supabase Dashboard.'
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && !/failed to fetch|networkerror/i.test(err.message)) {
+      throw err;
+    }
+    serverReachable = false;
+  }
+
+  if (serverReachable) return;
+
   const client = getSupabaseAuthClient();
   if (!client) throw new Error('Supabase Auth is not configured.');
-  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
-  const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-    redirectTo,
-  });
+  const { error } = await client.auth.resetPasswordForEmail(
+    cleanEmail,
+    redirectTo ? { redirectTo } : undefined
+  );
   if (error) {
-    throw friendlyAuthError(error.message);
+    const rawMsg =
+      typeof error.message === 'string' && error.message.trim() && error.message.trim() !== '{}'
+        ? error.message
+        : '{}';
+    throw friendlyAuthError(
+      rawMsg,
+      (error as { code?: string }).code,
+      'Unable to send password reset email. Check SMTP Settings in Supabase Dashboard -> Authentication.'
+    );
+  }
+}
+
+export async function completePasswordRecovery(newPassword: string): Promise<void> {
+  const client = getSupabaseAuthClient();
+  if (!client) throw new Error('Supabase Auth is not configured.');
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+  const { data, error } = await client.auth.updateUser({ password: newPassword });
+  if (error) {
+    throw friendlyAuthError(
+      error.message,
+      (error as { code?: string }).code,
+      'Unable to update your password. Please request a new reset link and try again.'
+    );
+  }
+  pendingPasswordRecovery = false;
+  clearRecoveryUrlParams();
+  if (data?.user) {
+    setCurrentUser(mapSupabaseUser(data.user));
   }
 }
 
@@ -293,7 +503,7 @@ export async function updateProfile(
   if (Object.keys(metaUpdates).length === 0) return;
   const { data, error } = await client.auth.updateUser({ data: metaUpdates });
   if (error) {
-    throw friendlyAuthError(error.message);
+    throw friendlyAuthError(error.message, (error as { code?: string }).code);
   }
   if (data.user && auth.currentUser?.uid === user.uid) {
     setCurrentUser(mapSupabaseUser(data.user));
@@ -304,14 +514,22 @@ export async function updatePassword(_user: User, newPassword: string): Promise<
   const client = getSupabaseAuthClient();
   if (!client) throw new Error('Supabase Auth is not configured.');
   const { error } = await client.auth.updateUser({ password: newPassword });
-  if (error) throw friendlyAuthError(error.message);
+  if (error) {
+    throw friendlyAuthError(
+      error.message,
+      (error as { code?: string }).code,
+      'Unable to update your password. Please try again.'
+    );
+  }
 }
 
 export async function verifyBeforeUpdateEmail(_user: User, newEmail: string): Promise<void> {
   const client = getSupabaseAuthClient();
   if (!client) throw new Error('Supabase Auth is not configured.');
   const { error } = await client.auth.updateUser({ email: newEmail.trim().toLowerCase() });
-  if (error) throw friendlyAuthError(error.message);
+  if (error) {
+    throw friendlyAuthError(error.message, (error as { code?: string }).code);
+  }
 }
 
 export class GoogleAuthProvider {

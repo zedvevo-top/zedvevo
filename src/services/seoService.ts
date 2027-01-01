@@ -177,6 +177,10 @@ export async function saveSeoSettingsApi(payload: {
   autoSitemapResubmit?: boolean;
   autoDiscoveryEnabled?: boolean;
   inspectionRateLimitPerMin?: number;
+  seoMetaTitle?: string;
+  seoMetaDescription?: string;
+  seoKeywords?: string;
+  appName?: string;
 }) {
   const headers = await getAdminHeaders();
   const res = await fetch('/api/admin/seo/settings', {

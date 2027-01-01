@@ -1099,21 +1099,23 @@ export const LocalAwardsView: React.FC = () => {
                 key={camp.id}
                 type="button"
                 onClick={() => setSelectedCampaignId(camp.id)}
-                className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-all border flex items-center gap-2 ${
+                className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all border flex items-center gap-2 ${
                   active
-                    ? 'bg-[#071B3A] text-white border-[#071B3A] shadow-md'
-                    : 'bg-white text-[#142238] border-[#DCE6F2] hover:bg-[#EDF3FC]'
+                    ? 'zed-btn-icon'
+                    : 'bg-[#151520] text-zinc-200 border-white/10 hover:bg-white/10'
                 }`}
               >
-                <Trophy className={`w-3.5 h-3.5 ${active ? 'text-amber-400' : 'text-[#236BCE]'}`} />
+                <Trophy className={`w-3.5 h-3.5 ${active ? 'text-[#FDE047]' : 'text-[#FACC15]'}`} />
                 {camp.title}
                 <span
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
                     camp.status === 'active'
-                      ? 'bg-emerald-500/20 text-emerald-300'
+                      ? active
+                        ? 'bg-black/25 text-[#FDE047]'
+                        : 'bg-emerald-500/20 text-emerald-300'
                       : camp.status === 'paused'
                         ? 'bg-amber-500/20 text-amber-300'
-                        : 'bg-slate-500/20 text-slate-300'
+                        : 'bg-zinc-500/20 text-zinc-300'
                   }`}
                 >
                   {camp.status}
@@ -1124,8 +1126,8 @@ export const LocalAwardsView: React.FC = () => {
         </div>
       )}
 
-      {/* Hero Section — Zedvevo Blue/Navy 3D Glassmorphism */}
-      <section className="relative rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A] text-white">
+      {/* Hero Section — Obsidian & Magenta-Purple Glassmorphism */}
+      <section className="relative rounded-[28px] overflow-hidden shadow-xl bg-[#0B0B12] border border-white/15 text-white">
         <SmartImage
           src={selectedCampaign?.bannerUrl || awardsHeroFallback}
           alt={selectedCampaign?.title || 'Zedvevo Local Awards'}
@@ -1133,21 +1135,21 @@ export const LocalAwardsView: React.FC = () => {
           fallbackType="banner"
           className="absolute inset-0 w-full h-full object-cover opacity-35"
         />
-        <div className="relative z-10 bg-gradient-to-br from-[#071B3A]/95 via-[#102D52]/85 to-[#236BCE]/75 p-6 md:p-10">
+        <div className="relative z-10 bg-gradient-to-br from-[#05050A]/92 via-[#1D0F2E]/88 to-[#9333EA]/65 p-6 md:p-10">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="space-y-3 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 bg-[#236BCE] text-white text-xs font-bold px-3 py-1 rounded-xl shadow">
-                  <Trophy className="w-3.5 h-3.5 text-amber-300" /> Zedvevo Local Awards
+                <span className="inline-flex items-center gap-1.5 bg-[#D946EF] text-white text-xs font-bold px-3 py-1 rounded-full shadow">
+                  <Trophy className="w-3.5 h-3.5 text-[#C8F900]" /> Zedvevo Local Awards
                 </span>
                 {selectedCampaign && (
                   <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-xl border ${
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border ${
                       selectedCampaign.status === 'active'
-                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                        ? 'bg-[#C8F900]/15 text-[#C8F900] border-[#C8F900]/40'
                         : selectedCampaign.status === 'paused'
                           ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
-                          : 'bg-white/10 text-blue-100 border-white/20'
+                          : 'bg-white/10 text-zinc-200 border-white/20'
                     }`}
                   >
                     {selectedCampaign.status === 'active'
@@ -1165,19 +1167,19 @@ export const LocalAwardsView: React.FC = () => {
                 {selectedCampaign?.title || 'Celebrate Local Talent & Vote Without Logging In'}
               </h1>
 
-              <p className="text-xs sm:text-sm text-blue-100 leading-relaxed max-w-xl">
+              <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed max-w-xl">
                 {selectedCampaign?.description ||
                   'Support your favorite local artists, creators, producers, DJs, and rising stars across Zambia with instant Mobile Money voting and verified nominee registration.'}
               </p>
 
               {selectedCampaign && (selectedCampaign.startDate || selectedCampaign.endDate) && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-blue-200 pt-1">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300 pt-1">
                   <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-[#8FB8FF]" />
+                    <Calendar className="w-3.5 h-3.5 text-[#C8F900]" />
                     {selectedCampaign.startDate || 'Open Now'} — {selectedCampaign.endDate || 'Ongoing'}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#C8F900]" />
                     No Login Required to Vote
                   </span>
                 </div>
@@ -1188,10 +1190,10 @@ export const LocalAwardsView: React.FC = () => {
                   type="button"
                   disabled={!canRegisterNow}
                   onClick={openRegistrationModal}
-                  className={`font-bold text-xs sm:text-sm px-5 py-3 rounded-2xl inline-flex items-center gap-2 shadow-lg transition-all ${
+                  className={`font-extrabold text-xs sm:text-sm px-5 py-3 rounded-full inline-flex items-center gap-2 shadow-lg transition-all ${
                     canRegisterNow
-                      ? 'bg-[#236BCE] hover:bg-[#1D5BB3] text-white shadow-[#236BCE]/35 active:scale-95'
-                      : 'bg-white/15 text-blue-200 cursor-not-allowed'
+                      ? 'zed-btn-gold active:scale-95'
+                      : 'bg-white/15 text-zinc-400 cursor-not-allowed'
                   }`}
                 >
                   <UserPlus className="w-4 h-4" />
@@ -1214,7 +1216,7 @@ export const LocalAwardsView: React.FC = () => {
                     const el = document.getElementById('awards-nominees-board');
                     el?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className="bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm px-5 py-3 rounded-2xl inline-flex items-center gap-2 transition-colors"
+                  className="bg-white/12 hover:bg-white/22 text-white font-semibold text-xs sm:text-sm px-5 py-3 rounded-full inline-flex items-center gap-2 transition-colors border border-white/15"
                 >
                   <Vote className="w-4 h-4" />
                   Browse Nominees &amp; Vote
@@ -1222,14 +1224,14 @@ export const LocalAwardsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleShareCampaign()}
-                  className="bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm px-4 py-3 rounded-2xl inline-flex items-center gap-2 transition-colors"
+                  className="bg-white/12 hover:bg-white/22 text-white font-semibold text-xs sm:text-sm px-4 py-3 rounded-full inline-flex items-center gap-2 transition-colors border border-white/15"
                 >
                   <Share2 className="w-4 h-4" />
                   Share Awards
                 </button>
               </div>
               {sharedAwardNotice && (
-                <p className="text-xs font-semibold text-emerald-200 bg-emerald-500/20 border border-emerald-300/30 rounded-xl px-3 py-1.5 inline-block">
+                <p className="text-xs font-semibold text-[#C8F900] bg-[#C8F900]/15 border border-[#C8F900]/35 rounded-xl px-3 py-1.5 inline-block">
                   {sharedAwardNotice}
                 </p>
               )}
@@ -1237,20 +1239,20 @@ export const LocalAwardsView: React.FC = () => {
 
             {/* Live Statistics Glass Panel */}
             <div className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[390px] shrink-0">
-              <div className="rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 p-3.5 text-center">
-                <p className="text-[11px] font-semibold text-blue-200">Total Votes</p>
-                <p className="font-display text-xl sm:text-2xl font-extrabold text-white tabular-nums mt-0.5">
+              <div className="rounded-2xl bg-black/40 backdrop-blur-md border border-white/15 p-3.5 text-center">
+                <p className="text-[11px] font-semibold text-zinc-300">Total Votes</p>
+                <p className="font-display text-xl sm:text-2xl font-extrabold text-[#C8F900] tabular-nums mt-0.5">
                   {totalCampaignVotes.toLocaleString()}
                 </p>
               </div>
-              <div className="rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 p-3.5 text-center">
-                <p className="text-[11px] font-semibold text-blue-200">Categories</p>
+              <div className="rounded-2xl bg-black/40 backdrop-blur-md border border-white/15 p-3.5 text-center">
+                <p className="text-[11px] font-semibold text-zinc-300">Categories</p>
                 <p className="font-display text-xl sm:text-2xl font-extrabold text-white tabular-nums mt-0.5">
                   {campaignCategories.length}
                 </p>
               </div>
-              <div className="rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 p-3.5 text-center">
-                <p className="text-[11px] font-semibold text-blue-200">Nominees</p>
+              <div className="rounded-2xl bg-black/40 backdrop-blur-md border border-white/15 p-3.5 text-center">
+                <p className="text-[11px] font-semibold text-zinc-300">Nominees</p>
                 <p className="font-display text-xl sm:text-2xl font-extrabold text-white tabular-nums mt-0.5">
                   {approvedCampaignNominees.length}
                 </p>
@@ -1263,13 +1265,13 @@ export const LocalAwardsView: React.FC = () => {
       {/* No Campaigns Empty State */}
       {!selectedCampaign && (
         <div className="ios-card p-10 text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-[#EDF3FC] text-[#236BCE] flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[#D946EF]/15 text-[#F0ABFC] flex items-center justify-center mx-auto border border-[#D946EF]/30">
             <Trophy className="w-7 h-7" />
           </div>
-          <h2 className="font-display text-xl font-extrabold text-[#071B3A]">
+          <h2 className="font-display text-xl font-extrabold text-white">
             Local Awards Launching Soon
           </h2>
-          <p className="text-sm text-[#5A6B82] max-w-md mx-auto">
+          <p className="text-sm text-zinc-400 max-w-md mx-auto">
             No active awards campaigns right now. Check back soon for the upcoming season.
           </p>
         </div>
@@ -1279,10 +1281,10 @@ export const LocalAwardsView: React.FC = () => {
       {selectedCampaign && publishedWinners.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-xl font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Crown className="w-6 h-6 text-amber-500" /> Official Award Winners
+            <h2 className="font-display text-xl font-extrabold text-white flex items-center gap-2">
+              <Crown className="w-6 h-6 text-[#C8F900]" /> Official Award Winners
             </h2>
-            <span className="text-xs font-bold text-[#236BCE] bg-[#EDF3FC] px-3 py-1 rounded-xl">
+            <span className="text-xs font-bold text-[#C8F900] bg-[#C8F900]/15 border border-[#C8F900]/30 px-3 py-1 rounded-full">
               Verified Final Results
             </span>
           </div>
@@ -1291,9 +1293,9 @@ export const LocalAwardsView: React.FC = () => {
             {publishedWinners.map(({ category, winner }) => (
               <div
                 key={`win_${category.id}`}
-                className="ios-card p-4 bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1A4380] text-white border border-[#236BCE]/40 shadow-lg flex items-center gap-4"
+                className="ios-card p-4 bg-gradient-to-br from-[#11111A] via-[#221134] to-[#4C1D95]/65 text-white border border-[#C8F900]/40 shadow-lg flex items-center gap-4"
               >
-                <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-2 ring-amber-400">
+                <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-2 ring-[#C8F900]">
                   {winner.photoUrl ? (
                     <SmartImage
                       src={winner.photoUrl}
@@ -1309,11 +1311,11 @@ export const LocalAwardsView: React.FC = () => {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#C8F900]">
                     <Crown className="w-3 h-3" /> Winner · {category.name}
                   </span>
                   <h3 className="font-display text-base font-extrabold truncate mt-0.5">{winner.name}</h3>
-                  <p className="text-xs text-blue-200 tabular-nums mt-0.5">
+                  <p className="text-xs text-zinc-300 tabular-nums mt-0.5">
                     {winner.voteCount.toLocaleString()} confirmed votes
                   </p>
                 </div>
@@ -1325,9 +1327,9 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Instant Confirmation Banner (shown after payment card closes automatically) */}
       {instantConfirmBanner && (
-        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-center gap-2.5 text-emerald-900 text-xs sm:text-sm font-bold">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+        <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/35 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 text-emerald-200 text-xs sm:text-sm font-bold">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
             <span>{instantConfirmBanner.message}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -1335,7 +1337,7 @@ export const LocalAwardsView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveReceipt(instantConfirmBanner.receipt)}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-1.5"
               >
                 <Receipt className="w-3.5 h-3.5" /> View Receipt
               </button>
@@ -1344,7 +1346,7 @@ export const LocalAwardsView: React.FC = () => {
               type="button"
               aria-label="Dismiss confirmation"
               onClick={() => setInstantConfirmBanner(null)}
-              className="w-7 h-7 rounded-full bg-white text-emerald-700 border border-emerald-200 flex items-center justify-center"
+              className="w-7 h-7 rounded-full bg-white/10 text-emerald-200 border border-white/15 flex items-center justify-center"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1357,23 +1359,23 @@ export const LocalAwardsView: React.FC = () => {
         <section id="awards-nominees-board" className="space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-xl font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Award className="w-5 h-5 text-[#236BCE]" /> Categories &amp; Live Leaderboard
+              <h2 className="font-display text-xl font-extrabold text-white flex items-center gap-2">
+                <Award className="w-5 h-5 text-[#C8F900]" /> Categories &amp; Live Leaderboard
               </h2>
-              <p className="text-xs text-[#5A6B82] mt-0.5">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 Every vote is verified in real time through Lipila Mobile Money before being added to the tally.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex-1 sm:flex-initial sm:w-64">
-                <Search className="w-4 h-4 text-[#5A6B82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search nominee or city..."
-                  className="w-full pl-9 pr-3 py-2.5 bg-white border border-[#DCE6F2] rounded-2xl text-xs font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#151520] border border-white/15 rounded-full text-xs font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
@@ -1383,14 +1385,14 @@ export const LocalAwardsView: React.FC = () => {
                   value={receiptLookupInput}
                   onChange={(e) => setReceiptLookupInput(e.target.value)}
                   placeholder="Receipt Ref (ZED-VOTE-...)"
-                  className="w-40 sm:w-44 px-3 py-2.5 bg-white border border-[#DCE6F2] rounded-2xl text-xs font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-40 sm:w-44 px-3 py-2.5 bg-[#151520] border border-white/15 rounded-full text-xs font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <button
                   type="submit"
                   disabled={receiptLookupLoading || !receiptLookupInput.trim()}
-                  className="px-3 py-2.5 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-3.5 py-2.5 rounded-full bg-[#151520] hover:bg-white/10 text-white border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {receiptLookupLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Receipt className="w-3.5 h-3.5" />}
+                  {receiptLookupLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900]" /> : <Receipt className="w-3.5 h-3.5 text-[#C8F900]" />}
                   Receipt
                 </button>
               </form>
@@ -1398,7 +1400,7 @@ export const LocalAwardsView: React.FC = () => {
           </div>
 
           {receiptLookupError && (
-            <p className="text-xs font-semibold text-rose-600 flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
               <AlertCircle className="w-4 h-4" /> {receiptLookupError}
             </p>
           )}
@@ -1408,10 +1410,10 @@ export const LocalAwardsView: React.FC = () => {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('all')}
-              className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-all border ${
+              className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all border ${
                 selectedCategoryId === 'all'
-                  ? 'bg-[#071B3A] text-white border-[#071B3A] shadow-sm'
-                  : 'bg-white text-[#4D617C] border-[#DCE6F2] hover:bg-[#F5F7FA]'
+                  ? 'zed-btn-icon'
+                  : 'bg-[#151520] text-zinc-300 border-white/10 hover:text-white'
               }`}
             >
               All Categories ({approvedCampaignNominees.length})
@@ -1425,14 +1427,14 @@ export const LocalAwardsView: React.FC = () => {
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategoryId(cat.id)}
-                  className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-all border flex items-center gap-1.5 ${
+                  className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all border flex items-center gap-1.5 ${
                     active
-                      ? 'bg-[#071B3A] text-white border-[#071B3A] shadow-sm'
-                      : 'bg-white text-[#4D617C] border-[#DCE6F2] hover:bg-[#F5F7FA]'
+                      ? 'zed-btn-icon'
+                      : 'bg-[#151520] text-zinc-300 border-white/10 hover:text-white'
                   }`}
                 >
                   <span>{cat.name}</span>
-                  <span className={`text-[10px] tabular-nums ${active ? 'text-[#8FB8FF]' : 'text-[#5A6B82]'}`}>
+                  <span className={`text-[10px] tabular-nums ${active ? 'text-[#FDE047]' : 'text-zinc-400'}`}>
                     ({count}) · {catVotePrice === 0 ? 'Free' : `${formatZmw(catVotePrice)}/vote`}
                   </span>
                 </button>
@@ -1443,18 +1445,18 @@ export const LocalAwardsView: React.FC = () => {
           {/* Nominees Grid */}
           {filteredNominees.length === 0 ? (
             <div className="ios-card p-10 text-center space-y-3">
-              <Users className="w-10 h-10 text-[#236BCE] mx-auto" />
-              <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+              <Users className="w-10 h-10 text-[#C8F900] mx-auto" />
+              <h3 className="font-display text-base font-extrabold text-white">
                 No Approved Nominees Yet
               </h3>
-              <p className="text-xs text-[#5A6B82] max-w-md mx-auto">
+              <p className="text-xs text-zinc-400 max-w-md mx-auto">
                 Be the first artist or creator to enter this category.
               </p>
               {canRegisterNow && (
                 <button
                   type="button"
                   onClick={openRegistrationModal}
-                  className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-5 py-2.5 rounded-2xl inline-flex items-center gap-2"
+                  className="zed-btn-gold font-extrabold text-xs px-5 py-2.5 rounded-full inline-flex items-center gap-2"
                 >
                   <UserPlus className="w-4 h-4" /> Register as Nominee
                 </button>
@@ -1474,11 +1476,11 @@ export const LocalAwardsView: React.FC = () => {
                   <article
                     key={nom.id}
                     className={`ios-card p-4 card-3d flex flex-col justify-between transition-all ${
-                      isWinner ? 'ring-2 ring-amber-400 shadow-lg' : ''
+                      isWinner ? 'ring-2 ring-[#C8F900] shadow-lg' : ''
                     }`}
                   >
                     <div>
-                      <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#071B3A] mb-3.5">
+                      <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#0B0B12] mb-3.5">
                         {nom.photoUrl ? (
                           <SmartImage
                             src={nom.photoUrl}
@@ -1488,65 +1490,65 @@ export const LocalAwardsView: React.FC = () => {
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-4xl font-extrabold text-white">
+                          <div className="w-full h-full flex items-center justify-center zed-discover-gradient text-4xl font-extrabold text-white">
                             {nom.name.charAt(0).toUpperCase()}
                           </div>
                         )}
-                        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#071B3A]/90 to-transparent" />
-                        <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-xl bg-[#071B3A]/90 text-white text-[11px] font-extrabold tabular-nums">
+                        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/90 to-transparent" />
+                        <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/80 text-white text-[11px] font-extrabold tabular-nums border border-white/15">
                           #{rank}
                         </span>
                         {isWinner && (
-                          <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-amber-400 text-[#071B3A] text-[10px] font-extrabold inline-flex items-center gap-1 shadow">
+                          <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-[#C8F900] text-[#05050A] text-[10px] font-extrabold inline-flex items-center gap-1 shadow">
                             <Crown className="w-3 h-3" /> Winner
                           </span>
                         )}
-                        <span className="absolute bottom-2.5 left-2.5 right-2.5 text-[11px] font-bold text-blue-100 truncate">
+                        <span className="absolute bottom-2.5 left-2.5 right-2.5 text-[11px] font-bold text-zinc-200 truncate">
                           {cat?.name || 'Award Category'}
                         </span>
                       </div>
 
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-display text-base font-extrabold text-[#071B3A] leading-snug line-clamp-1">
+                        <h3 className="font-display text-base font-extrabold text-white leading-snug line-clamp-1">
                           {nom.name}
                         </h3>
-                        <span className="text-xs font-extrabold text-[#236BCE] tabular-nums shrink-0">
+                        <span className="text-xs font-extrabold text-[#C8F900] tabular-nums shrink-0">
                           {(nom.voteCount || 0).toLocaleString()} votes
                         </span>
                       </div>
 
                       {nom.location && (
-                        <p className="text-[11px] text-[#5A6B82] flex items-center gap-1 mt-1 truncate">
-                          <MapPin className="w-3 h-3 text-[#236BCE] shrink-0" /> {nom.location}
+                        <p className="text-[11px] text-zinc-400 flex items-center gap-1 mt-1 truncate">
+                          <MapPin className="w-3 h-3 text-[#D946EF] shrink-0" /> {nom.location}
                         </p>
                       )}
 
                       {nom.bio && (
-                        <p className="text-xs text-[#4D617C] mt-2 line-clamp-2 leading-relaxed">
+                        <p className="text-xs text-zinc-300 mt-2 line-clamp-2 leading-relaxed">
                           {nom.bio}
                         </p>
                       )}
 
                       {/* Live Vote Share Bar */}
                       <div className="mt-3 space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#5A6B82]">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
                           <span>Category Share</span>
-                          <span className="tabular-nums font-bold text-[#071B3A]">{sharePct}%</span>
+                          <span className="tabular-nums font-bold text-white">{sharePct}%</span>
                         </div>
-                        <div className="h-2 rounded-full bg-[#EAF0F8] overflow-hidden">
+                        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#071B3A] to-[#236BCE] transition-all duration-500"
+                            className="h-full rounded-full bg-gradient-to-r from-[#D946EF] to-[#C8F900] transition-all duration-500"
                             style={{ width: `${Math.max(sharePct > 0 ? 4 : 0, sharePct)}%` }}
                           />
                         </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-[#E8EEF6] flex items-center gap-2">
+                    <div className="mt-4 pt-3 border-t border-white/10 flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setProfileNominee(nom)}
-                        className="px-3 py-2.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EAF0F8] text-[#071B3A] text-xs font-bold transition-colors"
+                        className="px-3 py-2.5 rounded-full bg-[#151520] hover:bg-white/10 text-zinc-200 border border-white/10 text-xs font-bold transition-colors"
                       >
                         Profile
                       </button>
@@ -1554,7 +1556,7 @@ export const LocalAwardsView: React.FC = () => {
                         type="button"
                         aria-label={`Share ${nom.name}`}
                         onClick={() => void handleShareNominee(nom)}
-                        className="p-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#236BCE] transition-colors shrink-0"
+                        className="p-2.5 rounded-full bg-[#151520] hover:bg-white/10 text-[#C8F900] border border-white/10 transition-colors shrink-0"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -1562,10 +1564,10 @@ export const LocalAwardsView: React.FC = () => {
                         type="button"
                         disabled={!canVoteNow}
                         onClick={() => openVoteModal(nom)}
-                        className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        className={`flex-1 py-2.5 px-3 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all ${
                           canVoteNow
-                            ? 'bg-[#071B3A] hover:bg-[#236BCE] text-white shadow-sm'
-                            : 'bg-[#E8EEF6] text-[#5A6B82] cursor-not-allowed'
+                            ? 'zed-btn-icon'
+                            : 'bg-white/10 text-zinc-500 cursor-not-allowed'
                         }`}
                       >
                         <Vote className="w-3.5 h-3.5" />
@@ -1586,9 +1588,9 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Nominee Profile Modal */}
       {profileNominee && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="ios-sheet max-w-lg w-full overflow-hidden my-auto">
-            <div className="relative h-56 bg-[#071B3A]">
+            <div className="relative h-56 bg-[#0B0B12]">
               <SmartImage
                 src={profileNominee.promoImageUrl || profileNominee.photoUrl || awardsHeroFallback}
                 alt={profileNominee.name}
@@ -1596,12 +1598,12 @@ export const LocalAwardsView: React.FC = () => {
                 fallbackType="banner"
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A] via-[#071B3A]/35 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#11111A] via-[#11111A]/40 to-transparent" />
               <button
                 type="button"
                 aria-label="Close nominee profile"
                 onClick={() => setProfileNominee(null)}
-                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/90 text-[#071B3A] flex items-center justify-center shadow"
+                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/60 text-white border border-white/15 flex items-center justify-center shadow"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1612,11 +1614,11 @@ export const LocalAwardsView: React.FC = () => {
                     alt={profileNominee.name}
                     fallbackType="avatar"
                     fallbackLabel={profileNominee.name}
-                    className="w-16 h-16 rounded-2xl object-cover ring-2 ring-white shadow-lg"
+                    className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[#C8F900] shadow-lg"
                   />
                 )}
                 <div className="text-white min-w-0">
-                  <p className="text-[11px] font-bold text-[#8FB8FF] truncate">
+                  <p className="text-[11px] font-bold text-[#C8F900] truncate">
                     {campaignCategories.find((c) => c.id === profileNominee.categoryId)?.name || 'Award Nominee'}
                   </p>
                   <h3 className="font-display text-xl font-extrabold truncate">{profileNominee.name}</h3>
@@ -1625,24 +1627,24 @@ export const LocalAwardsView: React.FC = () => {
             </div>
 
             <div className="p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F5F7FA] p-3.5 rounded-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#151520] border border-white/10 p-3.5 rounded-2xl">
                 <div>
-                  <p className="text-[11px] font-semibold text-[#5A6B82]">Confirmed Votes</p>
-                  <p className="font-display text-xl font-extrabold text-[#071B3A] tabular-nums">
+                  <p className="text-[11px] font-semibold text-zinc-400">Confirmed Votes</p>
+                  <p className="font-display text-xl font-extrabold text-[#C8F900] tabular-nums">
                     {(profileNominee.voteCount || 0).toLocaleString()}
                   </p>
                 </div>
                 {profileNominee.location && (
                   <div className="text-right">
-                    <p className="text-[11px] font-semibold text-[#5A6B82]">Location</p>
-                    <p className="text-xs font-bold text-[#071B3A]">{profileNominee.location}</p>
+                    <p className="text-[11px] font-semibold text-zinc-400">Location</p>
+                    <p className="text-xs font-bold text-white">{profileNominee.location}</p>
                   </div>
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">Biography</h4>
-                <p className="text-xs sm:text-sm text-[#142238] leading-relaxed whitespace-pre-line">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">Biography</h4>
+                <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed whitespace-pre-line">
                   {profileNominee.bio || 'Official nominee in the Zedvevo Local Awards.'}
                 </p>
               </div>
@@ -1656,9 +1658,9 @@ export const LocalAwardsView: React.FC = () => {
                         href={link.startsWith('http') ? link : `https://${link}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold capitalize inline-flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-full bg-[#151520] hover:bg-white/10 text-zinc-200 border border-white/10 text-xs font-bold capitalize inline-flex items-center gap-1"
                       >
-                        {platform} <ExternalLink className="w-3 h-3" />
+                        {platform} <ExternalLink className="w-3 h-3 text-[#C8F900]" />
                       </a>
                     ) : null
                   )}
@@ -1669,16 +1671,16 @@ export const LocalAwardsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setProfileNominee(null)}
-                  className="px-4 py-3 rounded-2xl bg-[#F5F7FA] text-[#071B3A] text-xs font-bold"
+                  className="px-4 py-3 rounded-full bg-[#151520] text-zinc-200 border border-white/10 text-xs font-bold"
                 >
                   Close
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShareNominee(profileNominee)}
-                  className="px-4 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-4 py-3 rounded-full bg-[#151520] hover:bg-white/10 text-white border border-white/10 text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <Share2 className="w-4 h-4 text-[#236BCE]" /> Share
+                  <Share2 className="w-4 h-4 text-[#C8F900]" /> Share
                 </button>
                 <button
                   type="button"
@@ -1688,7 +1690,7 @@ export const LocalAwardsView: React.FC = () => {
                     setProfileNominee(null);
                     openVoteModal(target);
                   }}
-                  className="flex-1 py-3 rounded-2xl bg-[#071B3A] hover:bg-[#236BCE] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 py-3 rounded-full zed-btn-icon text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <Vote className="w-4 h-4" /> Vote for {profileNominee.name}
                 </button>
@@ -1700,11 +1702,11 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Public Voting Modal — No Login Required */}
       {voteNominee && selectedCampaign && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="ios-sheet max-w-md w-full p-6 space-y-5 my-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[#071B3A] shrink-0">
+                <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[#151520] shrink-0">
                   {voteNominee.photoUrl ? (
                     <SmartImage
                       src={voteNominee.photoUrl}
@@ -1714,16 +1716,16 @@ export const LocalAwardsView: React.FC = () => {
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-white font-extrabold">
+                    <div className="w-full h-full flex items-center justify-center bg-[#C8F900] text-[#05050A] font-extrabold">
                       {voteNominee.name.charAt(0).toUpperCase()}
                     </div>
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#236BCE] truncate">
+                  <p className="text-[11px] font-bold text-[#C8F900] truncate">
                     {voteNomineeCategory?.name || 'Award Category'}
                   </p>
-                  <h3 className="font-display text-lg font-extrabold text-[#071B3A] truncate">
+                  <h3 className="font-display text-lg font-extrabold text-white truncate">
                     Vote for {voteNominee.name}
                   </h3>
                 </div>
@@ -1735,27 +1737,27 @@ export const LocalAwardsView: React.FC = () => {
                   if (votePollRef.current) window.clearInterval(votePollRef.current);
                   setVoteNominee(null);
                 }}
-                className="w-8 h-8 rounded-full bg-[#F5F7FA] text-[#071B3A] flex items-center justify-center"
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {votePendingRef ? (
-              <div className="bg-[#EDF3FC] border border-[#236BCE]/25 rounded-2xl p-5 text-center space-y-3">
-                <Loader2 className="w-9 h-9 text-[#236BCE] animate-spin mx-auto" />
-                <h4 className="font-display text-base font-extrabold text-[#071B3A]">
+              <div className="bg-[#151520] border border-[#C8F900]/30 rounded-2xl p-5 text-center space-y-3">
+                <Loader2 className="w-9 h-9 text-[#C8F900] animate-spin mx-auto" />
+                <h4 className="font-display text-base font-extrabold text-white">
                   Waiting for Lipila Mobile Money Confirmation
                 </h4>
-                <p className="text-xs text-[#142238] leading-relaxed">{voteStatusMsg}</p>
-                <p className="text-[11px] font-bold text-[#5A6B82]">
+                <p className="text-xs text-zinc-300 leading-relaxed">{voteStatusMsg}</p>
+                <p className="text-[11px] font-bold text-zinc-400">
                   Ref: {votePendingRef} · Total: {formatZmw(totalVoteAmountZmw)}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => void checkVoteOnce(votePendingRef, voteNominee, safeVoteQty)}
-                    className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    className="px-4 py-2.5 rounded-full zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Check Status Now
                   </button>
@@ -1766,7 +1768,7 @@ export const LocalAwardsView: React.FC = () => {
                       setVotePendingRef(null);
                       setVoteSubmitting(false);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-white text-[#5A6B82] text-xs font-bold border border-[#DCE6F2]"
+                    className="px-4 py-2.5 rounded-full bg-white/10 text-zinc-300 text-xs font-bold border border-white/15"
                   >
                     Back
                   </button>
@@ -1776,9 +1778,9 @@ export const LocalAwardsView: React.FC = () => {
               <form onSubmit={handleSubmitVote} className="space-y-4">
                 {/* Vote Quantity Selector */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-[#071B3A]">
+                  <div className="flex items-center justify-between text-xs font-bold text-white">
                     <span>Select Number of Votes</span>
-                    <span className="text-[#236BCE]">
+                    <span className="text-[#FACC15]">
                       {unitVotePriceZmw === 0 ? 'Free Voting' : `${formatZmw(unitVotePriceZmw)} per vote`}
                     </span>
                   </div>
@@ -1790,8 +1792,8 @@ export const LocalAwardsView: React.FC = () => {
                         onClick={() => setVoteQuantity(qty)}
                         className={`py-2.5 rounded-xl text-xs font-extrabold border transition-all tabular-nums ${
                           voteQuantity === qty
-                            ? 'bg-[#071B3A] text-white border-[#071B3A]'
-                            : 'bg-[#F5F7FA] text-[#071B3A] border-[#DCE6F2] hover:bg-[#EAF0F8]'
+                            ? 'zed-btn-icon'
+                            : 'bg-[#151520] text-zinc-200 border-white/15 hover:bg-white/10'
                         }`}
                       >
                         {qty} {qty === 1 ? 'vote' : 'votes'}
@@ -1804,23 +1806,23 @@ export const LocalAwardsView: React.FC = () => {
                     ))}
                   </div>
                   <div className="flex items-center gap-2">
-                    <label className="text-xs font-semibold text-[#5A6B82] shrink-0">Custom votes:</label>
+                    <label className="text-xs font-semibold text-zinc-400 shrink-0">Custom votes:</label>
                     <input
                       type="number"
                       min={1}
                       max={1000}
                       value={voteQuantity}
                       onChange={(e) => setVoteQuantity(Math.max(1, Math.min(1000, Number(e.target.value) || 1)))}
-                      className="w-full px-3 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] tabular-nums"
+                      className="w-full px-3 py-2 rounded-xl bg-[#151520] border border-white/15 text-xs font-bold text-white tabular-nums"
                     />
                   </div>
                 </div>
 
                 {/* Live Cost Summary */}
-                <div className="rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#102D52] text-white p-4 flex items-center justify-between">
+                <div className="rounded-2xl zed-discover-gradient text-white p-4 flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] text-blue-200 font-semibold">Total Payable</p>
-                    <p className="text-xs text-blue-100 tabular-nums">
+                    <p className="text-[11px] text-white/80 font-semibold">Total Payable</p>
+                    <p className="text-xs text-white/95 tabular-nums">
                       {safeVoteQty} vote(s) × {unitVotePriceZmw === 0 ? 'Free' : formatZmw(unitVotePriceZmw)}
                     </p>
                   </div>
@@ -1832,7 +1834,7 @@ export const LocalAwardsView: React.FC = () => {
                 {totalVoteAmountZmw > 0 && (
                   <>
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[#071B3A] block">Mobile Money Network</label>
+                      <label className="text-xs font-bold text-white block">Mobile Money Network</label>
                       <div className="grid grid-cols-3 gap-2">
                         {MOBILE_NETWORKS.map((net) => (
                           <button
@@ -1841,8 +1843,8 @@ export const LocalAwardsView: React.FC = () => {
                             onClick={() => setVoteNetwork(net.id)}
                             className={`p-2 rounded-xl border text-center transition-all ${
                               voteNetwork === net.id
-                                ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                                : 'bg-white border-[#DCE6F2] text-[#5A6B82]'
+                                ? 'bg-[#C8F900]/15 border-[#C8F900] text-[#C8F900]'
+                                : 'bg-[#151520] border-white/15 text-zinc-400'
                             }`}
                           >
                             <span className="block text-xs font-extrabold">{net.label}</span>
@@ -1853,18 +1855,18 @@ export const LocalAwardsView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-[#071B3A] block">
+                      <label className="text-xs font-bold text-white block">
                         Zambian Mobile Money Number *
                       </label>
                       <div className="relative">
-                        <Phone className="w-4 h-4 text-[#5A6B82] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Phone className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="tel"
                           required
                           value={votePhone}
                           onChange={(e) => setVotePhone(e.target.value)}
                           placeholder="e.g. 0977123456 or +260977123456"
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A]"
+                          className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white placeholder:text-zinc-500"
                         />
                       </div>
                     </div>
@@ -1872,18 +1874,18 @@ export const LocalAwardsView: React.FC = () => {
                 )}
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#071B3A] block">Your Name (Optional)</label>
+                  <label className="text-xs font-bold text-white block">Your Name (Optional)</label>
                   <input
                     type="text"
                     value={voterName}
                     onChange={(e) => setVoterName(e.target.value)}
                     placeholder="Fan or supporter name"
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-medium text-[#071B3A]"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-medium text-white placeholder:text-zinc-500"
                   />
                 </div>
 
                 {voteError && (
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-700 flex items-start gap-2">
+                  <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3 text-xs font-semibold text-rose-200 flex items-start gap-2">
                     <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{voteError}</span>
                   </div>
@@ -1892,7 +1894,7 @@ export const LocalAwardsView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={voteSubmitting}
-                  className="w-full py-3.5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-[#236BCE]/30 disabled:opacity-60"
+                  className="w-full py-3.5 rounded-full zed-btn-icon font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   {voteSubmitting ? (
                     <>
@@ -1916,17 +1918,17 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Nominee Self-Registration Modal */}
       {showRegisterModal && selectedCampaign && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="ios-sheet max-w-xl w-full p-6 space-y-5 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8F900]">
                   {selectedCampaign.title}
                 </p>
-                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-xl font-extrabold text-white">
                   Register as Award Nominee
                 </h3>
-                <p className="text-xs text-[#5A6B82] mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   No Zedvevo login required. Paid entries publish automatically once Lipila verifies payment.
                 </p>
               </div>
@@ -1937,20 +1939,20 @@ export const LocalAwardsView: React.FC = () => {
                   if (regPollRef.current) window.clearInterval(regPollRef.current);
                   setShowRegisterModal(false);
                 }}
-                className="w-8 h-8 rounded-full bg-[#F5F7FA] text-[#071B3A] flex items-center justify-center shrink-0"
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {regPendingRef ? (
-              <div className="bg-[#EDF3FC] border border-[#236BCE]/25 rounded-2xl p-6 text-center space-y-3">
-                <Loader2 className="w-10 h-10 text-[#236BCE] animate-spin mx-auto" />
-                <h4 className="font-display text-base font-extrabold text-[#071B3A]">
+              <div className="bg-[#151520] border border-[#C8F900]/30 rounded-2xl p-6 text-center space-y-3">
+                <Loader2 className="w-10 h-10 text-[#C8F900] animate-spin mx-auto" />
+                <h4 className="font-display text-base font-extrabold text-white">
                   Confirming Nomination Payment via Lipila
                 </h4>
-                <p className="text-xs text-[#142238] leading-relaxed">{regStatusMsg}</p>
-                <p className="text-[11px] font-bold text-[#5A6B82]">
+                <p className="text-xs text-zinc-300 leading-relaxed">{regStatusMsg}</p>
+                <p className="text-[11px] font-bold text-zinc-400">
                   Reference: {regPendingRef} · Fee: {formatZmw(effectiveRegFeeZmw)}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-2">
@@ -1973,7 +1975,7 @@ export const LocalAwardsView: React.FC = () => {
                         createdAt: new Date().toISOString(),
                       })
                     }
-                    className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    className="px-4 py-2.5 rounded-full zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Check Payment Status
                   </button>
@@ -1984,7 +1986,7 @@ export const LocalAwardsView: React.FC = () => {
                       setRegPendingRef(null);
                       setRegSubmitting(false);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-white text-[#5A6B82] text-xs font-bold border border-[#DCE6F2]"
+                    className="px-4 py-2.5 rounded-full bg-white/10 text-zinc-300 text-xs font-bold border border-white/15"
                   >
                     Edit Form
                   </button>
@@ -1994,23 +1996,23 @@ export const LocalAwardsView: React.FC = () => {
               <form onSubmit={handleSubmitRegistration} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Full Name / Stage Name *</label>
+                    <label className="text-xs font-bold text-white block">Full Name / Stage Name *</label>
                     <input
                       type="text"
                       required
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
                       placeholder="e.g. Chef 187 / Young Star"
-                      className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white placeholder:text-zinc-500"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Award Category *</label>
+                    <label className="text-xs font-bold text-white block">Award Category *</label>
                     <select
                       required
                       value={regCategoryId}
                       onChange={(e) => setRegCategoryId(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white"
                     >
                       {campaignCategories.map((cat) => {
                         const fee = getEffectiveNominationFee(
@@ -2019,7 +2021,7 @@ export const LocalAwardsView: React.FC = () => {
                           awardSettings.defaultNominationFeeZmw ?? 20
                         );
                         return (
-                          <option key={cat.id} value={cat.id}>
+                          <option key={cat.id} value={cat.id} className="bg-[#151520] text-white">
                             {cat.name} ({fee === 0 ? 'Free' : formatZmw(fee)})
                           </option>
                         );
@@ -2030,31 +2032,31 @@ export const LocalAwardsView: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">
+                    <label className="text-xs font-bold text-white block">
                       {isAdmin ? 'Phone Number (Optional for Admin)' : 'Phone Number *'}
                     </label>
                     <div className="relative">
-                      <Phone className="w-3.5 h-3.5 text-[#5A6B82] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="tel"
                         required={!isAdmin}
                         value={regPhone}
                         onChange={(e) => setRegPhone(e.target.value)}
                         placeholder="0977123456"
-                        className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A]"
+                        className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white placeholder:text-zinc-500"
                       />
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Email Address (Optional)</label>
+                    <label className="text-xs font-bold text-white block">Email Address (Optional)</label>
                     <div className="relative">
-                      <Mail className="w-3.5 h-3.5 text-[#5A6B82] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Mail className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="email"
                         value={regEmail}
                         onChange={(e) => setRegEmail(e.target.value)}
                         placeholder="artist@example.com"
-                        className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-medium text-[#071B3A]"
+                        className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-medium text-white placeholder:text-zinc-500"
                       />
                     </div>
                   </div>
@@ -2062,20 +2064,20 @@ export const LocalAwardsView: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">City / Location</label>
+                    <label className="text-xs font-bold text-white block">City / Location</label>
                     <input
                       type="text"
                       value={regLocation}
                       onChange={(e) => setRegLocation(e.target.value)}
                       placeholder="e.g. Lusaka, Copperbelt, Livingstone"
-                      className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-medium text-[#071B3A]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-medium text-white placeholder:text-zinc-500"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Profile Photo</label>
+                    <label className="text-xs font-bold text-white block">Profile Photo</label>
                     <div className="flex items-center gap-2">
-                      <label className="flex-1 cursor-pointer px-3 py-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-[#236BCE]/25">
-                        {regUploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                      <label className="flex-1 cursor-pointer px-3 py-2.5 rounded-xl bg-[#151520] hover:bg-white/10 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-white/15">
+                        {regUploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900]" /> : <Upload className="w-3.5 h-3.5 text-[#C8F900]" />}
                         {regPhotoUrl ? 'Change Photo' : 'Upload Photo'}
                         <input
                           type="file"
@@ -2101,12 +2103,12 @@ export const LocalAwardsView: React.FC = () => {
                             src={regPhotoUrl}
                             alt="Profile Photo Preview"
                             fallbackType="avatar"
-                            className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
+                            className="w-9 h-9 rounded-xl object-cover ring-1 ring-white/20"
                           />
                           <button
                             type="button"
                             onClick={() => setRegPhotoUrl('')}
-                            className="px-2 py-1.5 rounded-lg bg-[#F5F7FA] hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-[11px] font-bold border border-[#DCE6F2]"
+                            className="px-2 py-1.5 rounded-lg bg-[#151520] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 text-[11px] font-bold border border-white/15"
                             title="Remove uploaded photo"
                           >
                             Remove
@@ -2118,22 +2120,22 @@ export const LocalAwardsView: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#071B3A] block">Biography *</label>
+                  <label className="text-xs font-bold text-white block">Biography *</label>
                   <textarea
                     required
                     rows={3}
                     value={regBio}
                     onChange={(e) => setRegBio(e.target.value)}
                     placeholder="Share your artistic journey, achievements, and why supporters should vote for you..."
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-medium text-[#071B3A]"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-medium text-white placeholder:text-zinc-500"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#071B3A] block">Promotional Poster Photo (Optional)</label>
+                  <label className="text-xs font-bold text-white block">Promotional Poster Photo (Optional)</label>
                   <div className="flex items-center gap-2">
-                    <label className="flex-1 cursor-pointer px-3 py-2 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A] inline-flex items-center justify-center gap-1.5">
-                      {regUploadingPromo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    <label className="flex-1 cursor-pointer px-3 py-2 rounded-xl bg-[#151520] hover:bg-white/10 border border-white/15 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5">
+                      {regUploadingPromo ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900]" /> : <Upload className="w-3.5 h-3.5 text-[#C8F900]" />}
                       {regPromoUrl ? 'Change Poster Photo' : 'Upload Promo Photo'}
                       <input
                         type="file"
@@ -2159,12 +2161,12 @@ export const LocalAwardsView: React.FC = () => {
                           src={regPromoUrl}
                           alt="Promo Poster Preview"
                           fallbackType="banner"
-                          className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
+                          className="w-9 h-9 rounded-xl object-cover ring-1 ring-white/20"
                         />
                         <button
                           type="button"
                           onClick={() => setRegPromoUrl('')}
-                          className="px-2 py-1.5 rounded-lg bg-[#F5F7FA] hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-[11px] font-bold border border-[#DCE6F2]"
+                          className="px-2 py-1.5 rounded-lg bg-[#151520] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 text-[11px] font-bold border border-white/15"
                           title="Remove promo poster"
                         >
                           Remove
@@ -2180,36 +2182,36 @@ export const LocalAwardsView: React.FC = () => {
                     value={regInstagram}
                     onChange={(e) => setRegInstagram(e.target.value)}
                     placeholder="Instagram URL"
-                    className="px-2.5 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-medium"
+                    className="px-2.5 py-2 rounded-xl bg-[#151520] border border-white/15 text-[11px] font-medium text-white placeholder:text-zinc-500"
                   />
                   <input
                     type="text"
                     value={regFacebook}
                     onChange={(e) => setRegFacebook(e.target.value)}
                     placeholder="Facebook URL"
-                    className="px-2.5 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-medium"
+                    className="px-2.5 py-2 rounded-xl bg-[#151520] border border-white/15 text-[11px] font-medium text-white placeholder:text-zinc-500"
                   />
                   <input
                     type="text"
                     value={regTiktok}
                     onChange={(e) => setRegTiktok(e.target.value)}
                     placeholder="TikTok URL"
-                    className="px-2.5 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-medium"
+                    className="px-2.5 py-2 rounded-xl bg-[#151520] border border-white/15 text-[11px] font-medium text-white placeholder:text-zinc-500"
                   />
                   <input
                     type="text"
                     value={regYoutube}
                     onChange={(e) => setRegYoutube(e.target.value)}
                     placeholder="YouTube URL"
-                    className="px-2.5 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-medium"
+                    className="px-2.5 py-2 rounded-xl bg-[#151520] border border-white/15 text-[11px] font-medium text-white placeholder:text-zinc-500"
                   />
                 </div>
 
                 {/* Registration Fee & Lipila Network */}
-                <div className="rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#102D52] text-white p-4 flex items-center justify-between">
+                <div className="rounded-2xl zed-discover-gradient text-white p-4 flex items-center justify-between">
                   <div>
-                    <p className="text-[11px] text-blue-200 font-semibold">Nomination Registration Fee</p>
-                    <p className="text-xs text-blue-100">{regCategory?.name || 'Selected Category'}</p>
+                    <p className="text-[11px] text-white/80 font-semibold">Nomination Registration Fee</p>
+                    <p className="text-xs text-white/95">{regCategory?.name || 'Selected Category'}</p>
                   </div>
                   <p className="font-display text-2xl font-extrabold tabular-nums">
                     {effectiveRegFeeZmw === 0 ? (isAdmin ? 'FREE (ADMIN)' : 'FREE') : formatZmw(effectiveRegFeeZmw)}
@@ -2218,7 +2220,7 @@ export const LocalAwardsView: React.FC = () => {
 
                 {effectiveRegFeeZmw > 0 && (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-[#071B3A] block">Lipila Mobile Money Wallet</label>
+                    <label className="text-xs font-bold text-white block">Lipila Mobile Money Wallet</label>
                     <div className="grid grid-cols-3 gap-2">
                       {MOBILE_NETWORKS.map((net) => (
                         <button
@@ -2227,8 +2229,8 @@ export const LocalAwardsView: React.FC = () => {
                           onClick={() => setRegNetwork(net.id)}
                           className={`p-2 rounded-xl border text-center transition-all ${
                             regNetwork === net.id
-                              ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                              : 'bg-white border-[#DCE6F2] text-[#5A6B82]'
+                              ? 'bg-[#C8F900]/15 border-[#C8F900] text-[#C8F900]'
+                              : 'bg-[#151520] border-white/15 text-zinc-400'
                           }`}
                         >
                           <span className="block text-xs font-extrabold">{net.label}</span>
@@ -2240,7 +2242,7 @@ export const LocalAwardsView: React.FC = () => {
                 )}
 
                 {regError && (
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-700 flex items-start gap-2">
+                  <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3 text-xs font-semibold text-rose-200 flex items-start gap-2">
                     <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{regError}</span>
                   </div>
@@ -2249,7 +2251,7 @@ export const LocalAwardsView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={regSubmitting || regUploadingPhoto || regUploadingPromo}
-                  className="w-full py-3.5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-[#236BCE]/30 disabled:opacity-60"
+                  className="w-full py-3.5 rounded-full zed-btn-icon font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   {regSubmitting ? (
                     <>
@@ -2274,21 +2276,21 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Official Verified Payment & Vote Receipt Modal */}
       {activeReceipt && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="ios-sheet max-w-md w-full overflow-hidden my-auto">
-            <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-6 text-center space-y-2 relative">
+            <div className="zed-discover-gradient text-white p-6 text-center space-y-2 relative">
               <button
                 type="button"
                 aria-label="Close receipt"
                 onClick={() => setActiveReceipt(null)}
-                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 text-white flex items-center justify-center"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/35 text-white flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
-              <div className="w-12 h-12 rounded-2xl bg-emerald-400/20 border border-emerald-300/40 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-7 h-7 text-emerald-300" />
+              <div className="w-12 h-12 rounded-2xl bg-[#C8F900]/20 border border-[#C8F900]/45 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-7 h-7 text-[#C8F900]" />
               </div>
-              <p className="text-[11px] font-bold uppercase tracking-widest text-[#8FB8FF]">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-[#C8F900]">
                 Verified Payment Receipt
               </p>
               <h3 className="font-display text-xl font-extrabold">
@@ -2296,42 +2298,42 @@ export const LocalAwardsView: React.FC = () => {
                   ? 'Nominee Published!'
                   : `${activeReceipt.voteQuantity || 1} Vote(s) Recorded!`}
               </h3>
-              <p className="text-xs text-blue-100">Ref: {activeReceipt.paymentReference}</p>
+              <p className="text-xs text-white/90">Ref: {activeReceipt.paymentReference}</p>
             </div>
 
             <div className="p-6 space-y-4">
-              <div className="divide-y divide-[#E8EEF6] text-xs">
+              <div className="divide-y divide-white/10 text-xs">
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Campaign</span>
-                  <span className="text-[#071B3A] font-bold text-right">{activeReceipt.campaignTitle}</span>
+                  <span className="text-zinc-400 font-semibold">Campaign</span>
+                  <span className="text-white font-bold text-right">{activeReceipt.campaignTitle}</span>
                 </div>
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Category</span>
-                  <span className="text-[#071B3A] font-bold text-right">{activeReceipt.categoryName}</span>
+                  <span className="text-zinc-400 font-semibold">Category</span>
+                  <span className="text-white font-bold text-right">{activeReceipt.categoryName}</span>
                 </div>
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Nominee</span>
-                  <span className="text-[#071B3A] font-bold text-right">{activeReceipt.nomineeName}</span>
+                  <span className="text-zinc-400 font-semibold">Nominee</span>
+                  <span className="text-white font-bold text-right">{activeReceipt.nomineeName}</span>
                 </div>
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Amount Paid</span>
-                  <span className="text-[#236BCE] font-extrabold tabular-nums">
+                  <span className="text-zinc-400 font-semibold">Amount Paid</span>
+                  <span className="text-[#C8F900] font-extrabold tabular-nums">
                     {formatZmw(activeReceipt.amount)} {activeReceipt.currency || 'ZMW'}
                   </span>
                 </div>
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Method</span>
-                  <span className="text-[#071B3A] font-bold">{activeReceipt.paymentMethod}</span>
+                  <span className="text-zinc-400 font-semibold">Method</span>
+                  <span className="text-white font-bold">{activeReceipt.paymentMethod}</span>
                 </div>
                 {activeReceipt.providerTransactionId && (
                   <div className="py-2 flex justify-between gap-2">
-                    <span className="text-[#5A6B82] font-semibold">Gateway Ref</span>
-                    <span className="text-[#071B3A] font-mono text-[11px]">{activeReceipt.providerTransactionId}</span>
+                    <span className="text-zinc-400 font-semibold">Gateway Ref</span>
+                    <span className="text-white font-mono text-[11px]">{activeReceipt.providerTransactionId}</span>
                   </div>
                 )}
                 <div className="py-2 flex justify-between gap-2">
-                  <span className="text-[#5A6B82] font-semibold">Verified At</span>
-                  <span className="text-[#071B3A] font-semibold">{formatReceiptDate(activeReceipt.verifiedAt)}</span>
+                  <span className="text-zinc-400 font-semibold">Verified At</span>
+                  <span className="text-white font-semibold">{formatReceiptDate(activeReceipt.verifiedAt)}</span>
                 </div>
               </div>
 
@@ -2339,16 +2341,16 @@ export const LocalAwardsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => downloadReceiptPng(activeReceipt)}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 py-3 px-4 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                 >
                   <Download className="w-4 h-4" /> Download PNG
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShareReceipt(activeReceipt)}
-                  className="flex-1 py-3 px-4 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 py-3 px-4 rounded-full bg-[#151520] hover:bg-white/10 text-white border border-white/15 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
                 >
-                  {copiedReceipt ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
+                  {copiedReceipt ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4 text-[#C8F900]" />}
                   {copiedReceipt ? 'Link Copied' : 'Share Receipt'}
                 </button>
               </div>
@@ -2363,7 +2365,7 @@ export const LocalAwardsView: React.FC = () => {
                     // Ignore
                   }
                 }}
-                className="w-full py-2 text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A] inline-flex items-center justify-center gap-1"
+                className="w-full py-2 text-[11px] font-bold text-zinc-400 hover:text-white inline-flex items-center justify-center gap-1"
               >
                 <Copy className="w-3 h-3" /> Copy Reference ({activeReceipt.paymentReference})
               </button>

@@ -4,8 +4,8 @@
   "description": "Music streaming, video streaming, artist management, and creator platform.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#071B3A",
-  "theme_color": "#071B3A",
+  "background_color": "#05050A",
+  "theme_color": "#05050A",
   "icons": [
     {
       "src": "/assets/zedvevo-icon-192.png",

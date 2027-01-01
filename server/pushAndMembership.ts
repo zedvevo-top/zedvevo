@@ -565,10 +565,46 @@ async function hydrateMemberships(): Promise<void> {
   }
 }
 
-async function persistMemberships(): Promise<void> {
-  await upsertSupabaseAppSetting(SUPABASE_MEMBERSHIPS_KEY, {
-    memberships: artistMemberships,
-  });
+async function persistMemberships(sbToken?: string): Promise<void> {
+  await upsertSupabaseAppSetting(
+    SUPABASE_MEMBERSHIPS_KEY,
+    {
+      memberships: artistMemberships,
+    },
+    sbToken
+  );
+  const writeCtx = resolveWriteClient(sbToken);
+  if (!writeCtx) return;
+  const rows = Object.values(artistMemberships).map((rec) => ({
+    user_id: rec.userId,
+    email: rec.email || null,
+    display_name: rec.displayName || null,
+    plan_id: rec.plan || 'annual_k250',
+    status: rec.status,
+    amount_paid_zmw: Number(rec.amountPaidZmw || 0),
+    currency: 'ZMW',
+    payment_reference: rec.paymentReference || null,
+    provider_transaction_id: rec.providerTransactionId || null,
+    free_uploads_enabled: rec.freeUploadsEnabled !== false,
+    free_promotion_enabled: rec.freePromotionEnabled !== false,
+    free_artworks_total: Number(rec.freeArtworksTotal || 3),
+    free_artworks_used: Number(rec.freeArtworksUsed || 0),
+    activated_at: rec.startedAt || new Date().toISOString(),
+    expires_at: rec.expiresAt,
+    updated_at: rec.updatedAt || new Date().toISOString(),
+    payload: rec,
+  }));
+  if (rows.length === 0) return;
+  try {
+    const { error } = await writeCtx.client
+      .from('artist_memberships')
+      .upsert(rows, { onConflict: 'user_id' });
+    if (error && error.code !== 'PGRST205' && error.code !== '42P01') {
+      console.warn('[membership] artist_memberships upsert warning:', error.message);
+    }
+  } catch {
+    // Non-fatal fallback to app_settings
+  }
 }
 
 async function hydrateMembershipTxs(force = false, sbToken?: string): Promise<void> {
@@ -790,34 +826,71 @@ export async function saveMembershipTransaction(
   sbToken?: string
 ): Promise<void> {
   await hydrateMembershipTxs(false, sbToken);
-  membershipTransactions[tx.paymentReference] = tx;
+  const nowIso = new Date().toISOString();
+  const nextTx: PendingMembershipTx = { ...tx, updatedAt: tx.updatedAt || nowIso };
+  membershipTransactions[nextTx.paymentReference] = nextTx;
   await persistMembershipTxs(sbToken).catch(() => {});
+
+  const writeCtx = resolveWriteClient(sbToken);
+  if (writeCtx) {
+    try {
+      const { error } = await writeCtx.client.from('membership_transactions').upsert(
+        [
+          {
+            payment_reference: nextTx.paymentReference,
+            user_id: nextTx.userId,
+            user_email: nextTx.email || null,
+            display_name: nextTx.displayName || null,
+            amount: Number(nextTx.amount || 0),
+            currency: nextTx.currency || 'ZMW',
+            payment_method: nextTx.method || 'Mobile Money',
+            phone_number: nextTx.phoneNumber || null,
+            status: nextTx.status,
+            provider_transaction_id: nextTx.providerTransactionId || null,
+            failure_reason: nextTx.failureReason || null,
+            status_message: nextTx.statusMessage || null,
+            verified_at: nextTx.verifiedAt || null,
+            created_at: nextTx.createdAt || nowIso,
+            updated_at: nowIso,
+            payload: nextTx,
+          },
+        ],
+        { onConflict: 'payment_reference' }
+      );
+      if (error && error.code !== 'PGRST205' && error.code !== '42P01') {
+        console.warn('[membership-tx] membership_transactions upsert warning:', error.message);
+      }
+    } catch {
+      // Non-fatal fallback to app_settings
+    }
+  }
+
   const rowRes = await upsertLipilaTransactionRowInSupabase(
     {
-      id: tx.paymentReference,
-      paymentReference: tx.paymentReference,
-      providerTransactionId: tx.providerTransactionId,
-      userId: tx.userId,
-      userEmail: tx.email,
+      id: nextTx.paymentReference,
+      paymentReference: nextTx.paymentReference,
+      providerTransactionId: nextTx.providerTransactionId,
+      userId: nextTx.userId,
+      userEmail: nextTx.email,
       uploadId: 'membership_1y',
       uploadType: 'membership',
-      title: `1-Year Membership · ${tx.displayName || tx.email || 'Artist'}`,
-      amount: tx.amount,
-      currency: tx.currency || 'ZMW',
-      paymentMethod: tx.method || 'Mobile Money',
-      phoneNumber: tx.phoneNumber || '',
-      status: tx.status,
+      title: `1-Year Membership · ${nextTx.displayName || nextTx.email || 'Artist'}`,
+      amount: nextTx.amount,
+      currency: nextTx.currency || 'ZMW',
+      paymentMethod: nextTx.method || 'Mobile Money',
+      phoneNumber: nextTx.phoneNumber || '',
+      status: nextTx.status,
       workflowStatus:
-        tx.status === 'paid'
+        nextTx.status === 'paid'
           ? 'UPLOAD_COMPLETED'
-          : tx.status === 'pending'
+          : nextTx.status === 'pending'
             ? 'PENDING_PAYMENT'
             : 'PAYMENT_FAILED',
-      failureReason: tx.failureReason,
-      statusMessage: tx.statusMessage,
-      verifiedAt: tx.verifiedAt,
-      createdAt: tx.createdAt,
-      updatedAt: tx.updatedAt || new Date().toISOString(),
+      failureReason: nextTx.failureReason,
+      statusMessage: nextTx.statusMessage,
+      verifiedAt: nextTx.verifiedAt,
+      createdAt: nextTx.createdAt,
+      updatedAt: nowIso,
     },
     sbToken ? { userAccessToken: sbToken } : undefined
   ).catch((err) => ({ ok: false, error: String(err) }));

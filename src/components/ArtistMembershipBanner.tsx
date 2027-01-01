@@ -65,17 +65,17 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
   if (membershipActive && membership) {
     const expStr = new Date(membership.expiresAt).toLocaleDateString();
     return (
-      <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-[#EDF3FC] p-4 space-y-3">
+      <div className="rounded-2xl border border-emerald-400/35 bg-gradient-to-br from-[#11111A] via-[#151520] to-emerald-950/35 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#C8F900] text-[#05050A] flex items-center justify-center shrink-0">
               <Crown className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                1-Year Artist Membership Active <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                1-Year Artist Membership Active <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
               </p>
-              <p className="text-[11px] text-[#5A6B82]">
+              <p className="text-[11px] text-zinc-400">
                 Free uploads until {expStr} · Free promotion active · {freeArtworksRemaining} of {membership.freeArtworksTotal} free artworks left
               </p>
             </div>
@@ -84,7 +84,7 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
             <button
               type="button"
               onClick={() => setShowArtworkForm((v) => !v)}
-              className="px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full zed-btn-icon text-[11px] font-extrabold inline-flex items-center gap-1.5"
             >
               <ImageIcon className="w-3.5 h-3.5" />
               Claim Free Artwork ({freeArtworksRemaining} left)
@@ -96,8 +96,8 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
           <p
             className={`text-[11px] font-semibold px-3 py-2 rounded-xl border ${
               artMsg.type === 'ok'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-700 border-rose-200'
+                ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
+                : 'bg-rose-500/15 text-rose-200 border-rose-400/35'
             }`}
           >
             {artMsg.text}
@@ -105,7 +105,7 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
         )}
 
         {showArtworkForm && freeArtworksRemaining > 0 && (
-          <form onSubmit={handleClaimArtwork} className="pt-2 border-t border-emerald-200/70 space-y-2.5">
+          <form onSubmit={handleClaimArtwork} className="pt-2 border-t border-white/10 space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
@@ -113,18 +113,18 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
                 value={artTitle}
                 onChange={(e) => setArtTitle(e.target.value)}
                 placeholder="Project / Song title"
-                className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <select
                 value={artType}
                 onChange={(e) => setArtType(e.target.value as 'single' | 'ep' | 'album' | 'video' | 'promo')}
-                className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-semibold"
+                className="bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-semibold focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="single">Single Cover</option>
-                <option value="ep">EP Cover</option>
-                <option value="album">Album Cover</option>
-                <option value="video">Video Thumbnail</option>
-                <option value="promo">Promo Flyer</option>
+                <option value="single" className="bg-[#151520] text-white">Single Cover</option>
+                <option value="ep" className="bg-[#151520] text-white">EP Cover</option>
+                <option value="album" className="bg-[#151520] text-white">Album Cover</option>
+                <option value="video" className="bg-[#151520] text-white">Video Thumbnail</option>
+                <option value="promo" className="bg-[#151520] text-white">Promo Flyer</option>
               </select>
             </div>
             <textarea
@@ -132,20 +132,20 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
               value={artDesc}
               onChange={(e) => setArtDesc(e.target.value)}
               placeholder="Colors, concept, text to include..."
-              className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowArtworkForm(false)}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-[#5A6B82]"
+                className="px-3 py-1.5 rounded-full text-[11px] font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={artBusy}
-                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold"
+                className="px-4 py-1.5 rounded-full zed-btn-icon disabled:opacity-60 text-[11px] font-extrabold"
               >
                 {artBusy ? 'Submitting...' : 'Submit Free Artwork Request'}
               </button>
@@ -157,20 +157,20 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
   }
 
   return (
-    <div className="rounded-2xl bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1B57AC] p-4 sm:p-5 text-white shadow-md space-y-3">
+    <div className="rounded-2xl zed-discover-gradient p-4 sm:p-5 text-white shadow-md space-y-3 border border-white/15">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#C8F900]">
             <Crown className="w-3.5 h-3.5" /> Best Value · 1-Year Membership
           </p>
           <h4 className="font-display text-lg font-extrabold mt-0.5">
-            K{feeZmw} <span className="text-xs font-semibold text-white/75">/ 1 year</span>
+            K{feeZmw} <span className="text-xs font-semibold text-white/80">/ 1 year</span>
           </h4>
         </div>
         <button
           type="button"
           onClick={onOpenCheckout}
-          className="bg-amber-400 hover:bg-amber-300 text-[#071B3A] font-extrabold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors"
+          className="zed-btn-gold font-extrabold px-4 py-2.5 rounded-full text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors"
         >
           <Sparkles className="w-3.5 h-3.5" />
           Join for K{feeZmw} / Year
@@ -178,16 +178,16 @@ export const ArtistMembershipBanner: React.FC<ArtistMembershipBannerProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-white/90">
-        <div className="rounded-xl bg-white/10 px-3 py-2 flex items-center gap-2">
-          <Upload className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+        <div className="rounded-xl bg-black/30 border border-white/15 px-3 py-2 flex items-center gap-2">
+          <Upload className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
           <span>Free Uploads for 1 Year</span>
         </div>
-        <div className="rounded-xl bg-white/10 px-3 py-2 flex items-center gap-2">
+        <div className="rounded-xl bg-black/30 border border-white/15 px-3 py-2 flex items-center gap-2">
           <Megaphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span>Free Promotion</span>
         </div>
-        <div className="rounded-xl bg-white/10 px-3 py-2 flex items-center gap-2">
-          <ImageIcon className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+        <div className="rounded-xl bg-black/30 border border-white/15 px-3 py-2 flex items-center gap-2">
+          <ImageIcon className="w-3.5 h-3.5 text-fuchsia-200 shrink-0" />
           <span>3 Free Project Artworks</span>
         </div>
       </div>

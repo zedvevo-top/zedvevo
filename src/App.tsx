@@ -37,9 +37,9 @@ const ContributePageView = lazy(() => import('./components/views/ContributePageV
 
 const ViewFallback = () => (
   <div className="max-w-5xl mx-auto px-4 py-10 space-y-4 animate-pulse">
-    <div className="h-7 w-48 rounded-xl bg-[#DCE6F2]" />
-    <div className="h-44 w-full rounded-2xl bg-[#E9EFF7]" />
-    <div className="h-32 w-full rounded-2xl bg-[#E9EFF7]" />
+    <div className="h-7 w-48 rounded-xl bg-[#1A1A26]" />
+    <div className="h-44 w-full rounded-2xl bg-[#11111A] border border-white/5" />
+    <div className="h-32 w-full rounded-2xl bg-[#11111A] border border-white/5" />
   </div>
 );
 
@@ -417,17 +417,17 @@ function ZedvevoAppContent() {
 
   if (adminSettings.maintenanceMode && !isAdmin) {
     return (
-      <div className="min-h-screen bg-[#071B3A] text-white flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#102D52] border border-white/15 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
-          <div className="w-14 h-14 rounded-2xl bg-[#236BCE] flex items-center justify-center mx-auto shadow-lg">
-            <span className="font-display text-2xl font-extrabold">Z</span>
+      <div className="min-h-screen bg-[#05050A] zed-obsidian-backdrop text-white flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#11111A] border border-white/10 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#D946EF] to-[#7C3AED] flex items-center justify-center mx-auto shadow-lg">
+            <span className="font-display text-2xl font-extrabold text-[#FACC15]">Z</span>
           </div>
           <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-[#8FB8FF]">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#C8F900]">
               {adminSettings.appName || 'Zedvevo'} System Update
             </p>
             <h1 className="font-display text-2xl font-extrabold">Platform Maintenance in Progress</h1>
-            <p className="text-xs text-blue-100 leading-relaxed">
+            <p className="text-xs text-zinc-300 leading-relaxed">
               {adminSettings.maintenanceMessage ||
                 'Zedvevo is undergoing scheduled system upgrades. We will be back online shortly.'}
             </p>
@@ -435,7 +435,7 @@ function ZedvevoAppContent() {
           <button
             type="button"
             onClick={() => openAuthModal('login')}
-            className="w-full bg-white text-[#071B3A] hover:bg-blue-50 font-bold py-3 rounded-2xl text-xs transition-colors"
+            className="w-full bg-[#C8F900] text-[#05050A] hover:bg-[#D8FF33] font-extrabold py-3 rounded-2xl text-xs transition-colors"
           >
             Sign In
           </button>
@@ -446,11 +446,11 @@ function ZedvevoAppContent() {
   }
 
   const rootStyle: React.CSSProperties & Record<string, string | undefined> = {
-    '--player-primary': adminSettings.playerPrimaryColor || '#071B3A',
-    '--player-accent': adminSettings.playerAccentColor || '#236BCE',
+    '--player-primary': adminSettings.playerPrimaryColor || '#05050A',
+    '--player-accent': adminSettings.playerAccentColor || '#C8F900',
     ...(adminSettings.backgroundImageUrl
       ? {
-          backgroundImage: `linear-gradient(to bottom, rgba(245,247,250,0.93), rgba(255,255,255,0.97)), url(${adminSettings.backgroundImageUrl})`,
+          backgroundImage: `linear-gradient(to bottom, rgba(5,5,10,0.92), rgba(5,5,10,0.97)), url(${adminSettings.backgroundImageUrl})`,
           backgroundSize: 'cover',
           backgroundAttachment: 'fixed',
         }
@@ -459,7 +459,7 @@ function ZedvevoAppContent() {
 
   return (
     <div
-      className="min-h-screen bg-[#F5F7FA] text-[#142238] antialiased selection:bg-[#236BCE] selection:text-white relative"
+      className="min-h-screen bg-[#05050A] zed-obsidian-backdrop text-white antialiased selection:bg-[#C8F900] selection:text-[#05050A] relative"
       style={rootStyle}
     >
       <Header activeTab={activeTab} setActiveTab={setActiveTab} onOpenSearch={handleOpenSearch} />

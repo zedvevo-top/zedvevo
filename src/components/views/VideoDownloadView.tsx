@@ -583,8 +583,8 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
     }
   };
 
-  const primaryPlayerColor = adminSettings.playerPrimaryColor || '#071B3A';
-  const accentPlayerColor = adminSettings.playerAccentColor || '#236BCE';
+  const primaryPlayerColor = adminSettings.playerPrimaryColor || '#11111A';
+  const accentPlayerColor = adminSettings.playerAccentColor || '#D946EF';
 
   return (
     <div className="max-w-5xl mx-auto px-3 sm:px-5 py-5 sm:py-7 space-y-6 pb-36">
@@ -593,28 +593,28 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-md transition-colors whitespace-nowrap shrink-0"
+          className="min-h-[44px] px-4 py-2 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-md transition-colors whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <ArrowLeft className="w-4 h-4 shrink-0 text-[#C8F900]" />
           <span>Back to Zedvevo</span>
         </button>
 
         <div className="text-right">
-          <h1 className="font-display text-lg sm:text-2xl font-extrabold text-[#071B3A]">
+          <h1 className="font-display text-lg sm:text-2xl font-extrabold text-white">
             Zedvevo Video Downloader
           </h1>
-          <p className="text-xs text-[#5A6B82]">
+          <p className="text-xs text-zinc-400">
             Automatic video detection · MP4 video &amp; FFmpeg MP3 audio extraction
           </p>
         </div>
       </div>
 
       {/* Automatic URL Field Card */}
-      <section className="rounded-[26px] bg-[#071B3A] text-white border border-[#236BCE]/45 shadow-[0_24px_60px_-18px_rgba(4,17,38,0.7)] p-4 sm:p-6 space-y-4">
+      <section className="rounded-[26px] bg-gradient-to-br from-[#181826] via-[#1B1330] to-[#11111A] text-white border border-white/10 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.85)] p-4 sm:p-6 space-y-4">
         <div className="space-y-1.5">
           <label
             htmlFor="zedvevo-video-download-url"
-            className="text-xs font-bold uppercase tracking-wider text-[#93C5FD] flex items-center gap-1.5"
+            className="text-xs font-bold uppercase tracking-wider text-[#C8F900] flex items-center gap-1.5"
           >
             <Link2 className="w-3.5 h-3.5 shrink-0" />
             Selected Video URL (Auto-filled)
@@ -626,13 +626,13 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
               value={urlInput}
               onChange={(e) => handleUrlInputChange(e.target.value)}
               placeholder="Select Download on any Zedvevo video or enter a YouTube video link..."
-              className="flex-1 min-h-[46px] rounded-2xl bg-[#041126] border border-[#236BCE]/50 px-4 py-2.5 text-xs sm:text-sm font-medium text-white placeholder:text-blue-200/45 focus:outline-none focus:border-[#60A5FA]"
+              className="flex-1 min-h-[46px] rounded-2xl bg-[#05050A] border border-white/15 px-4 py-2.5 text-xs sm:text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="button"
               disabled={resolving || (!urlInput.trim() && !targetId.trim())}
               onClick={() => void runResolve(urlInput, targetId)}
-              className="min-h-[46px] px-5 rounded-2xl bg-[#236BCE] hover:bg-[#3B82F6] disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[46px] px-5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-50 text-[#05050A] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
             >
               {resolving ? (
                 <>
@@ -647,8 +647,8 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
         </div>
 
         {resolving && (
-          <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center gap-3 text-xs text-blue-100">
-            <Loader2 className="w-5 h-5 animate-spin text-[#60A5FA] shrink-0" />
+          <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center gap-3 text-xs text-zinc-200">
+            <Loader2 className="w-5 h-5 animate-spin text-[#C8F900] shrink-0" />
             <span>Automatically recognizing video link, thumbnail, and authorized download formats...</span>
           </div>
         )}
@@ -663,7 +663,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
         {!urlInput.trim() && !targetId.trim() && !resolving && (
           <div className="p-5 rounded-2xl bg-white/[0.05] border border-white/10 text-center space-y-2">
             <p className="text-sm font-bold text-white">No Video Selected Yet</p>
-            <p className="text-xs text-blue-100/75 max-w-lg mx-auto">
+            <p className="text-xs text-zinc-400 max-w-lg mx-auto">
               Click Download on any video in Zedvevo Videos to pass its URL automatically into this page.
             </p>
           </div>
@@ -674,16 +674,16 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
       {activeVideoMeta && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* Left Column: Thumbnail & Embedded Video Preview */}
-          <div className="lg:col-span-7 ios-card p-4 sm:p-5 bg-white border border-[#DCE6F2] flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-7 ios-card p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#071B3A] uppercase tracking-wider">
+                <span className="text-xs font-extrabold text-white uppercase tracking-wider">
                   Video Preview &amp; Thumbnail
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowLivePreview((prev) => !prev)}
-                  className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCE8FA] text-[#1D5EC2] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-[#C8F900] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Play className="w-3.5 h-3.5" />
                   {showLivePreview ? 'Show Thumbnail' : 'Play Video Preview'}
@@ -712,7 +712,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                   onUpdatePreferences={updateUserVideoPreferences}
                 />
               ) : (
-                <div className="relative aspect-video rounded-2xl overflow-hidden bg-[#041126]">
+                <div className="relative aspect-video rounded-2xl overflow-hidden bg-black">
                   <SmartImage
                     src={activeVideoMeta.thumbnailUrl}
                     youtubeId={activeVideoMeta.youtubeId}
@@ -721,7 +721,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                   {(activeVideoMeta.duration || resolved?.probe?.durationFormatted) && (
-                    <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#071B3A]/90 text-white text-xs font-bold tabular-nums">
+                    <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-black/85 text-white text-xs font-bold tabular-nums">
                       {activeVideoMeta.duration || resolved?.probe?.durationFormatted}
                     </span>
                   )}
@@ -729,12 +729,12 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
               )}
             </div>
 
-            <div className="pt-2 border-t border-[#E6EEF8] space-y-1.5">
-              <h2 className="font-display text-base sm:text-lg font-extrabold text-[#071B3A] leading-snug">
+            <div className="pt-2 border-t border-white/10 space-y-1.5">
+              <h2 className="font-display text-base sm:text-lg font-extrabold text-white leading-snug">
                 {activeVideoMeta.title}
               </h2>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6B82] tabular-nums">
-                <span className="font-semibold text-[#1D5EC2]">{activeVideoMeta.artistName}</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 tabular-nums">
+                <span className="font-semibold text-[#C8F900]">{activeVideoMeta.artistName}</span>
                 {(activeVideoMeta.duration || resolved?.probe?.durationFormatted) && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -760,20 +760,20 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
           </div>
 
           {/* Right Column: MP4 & MP3 Download Controls + Live Progress */}
-          <div className="lg:col-span-5 ios-card p-4 sm:p-5 bg-white border border-[#DCE6F2] flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-5 ios-card p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-[#E6EEF8] pb-3">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
                 <div>
-                  <h3 className="font-display text-sm sm:text-base font-extrabold text-[#071B3A]">
+                  <h3 className="font-display text-sm sm:text-base font-extrabold text-white">
                     Download Formats
                   </h3>
-                  <p className="text-xs text-[#5A6B82]">
+                  <p className="text-xs text-zinc-400">
                     Choose video or FFmpeg-converted audio
                   </p>
                 </div>
                 <span
                   className={`text-xs font-bold ${
-                    canDownloadAuthorized ? 'text-emerald-700' : 'text-[#5A6B82]'
+                    canDownloadAuthorized ? 'text-[#C8F900]' : 'text-zinc-400'
                   }`}
                 >
                   {resolving
@@ -791,24 +791,24 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
               </div>
 
               {!resolving && !canDownloadAuthorized && (
-                <div className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3">
+                <div className="p-4 rounded-2xl bg-[#151520] border border-white/10 space-y-3">
                   <div className="flex items-start gap-2.5">
-                    <Lock className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+                    <Lock className="w-4 h-4 text-[#D946EF] shrink-0 mt-0.5" />
                     <div className="space-y-1">
-                      <p className="text-xs font-bold text-[#071B3A]">
+                      <p className="text-xs font-bold text-white">
                         {resolved?.authorizationStatus === 'disabled_by_creator'
                           ? 'Downloads Disabled by Rights Holder'
                           : 'Preview Available · Direct Download Not Authorized'}
                       </p>
-                      <p className="text-xs text-[#475569] leading-relaxed">
+                      <p className="text-xs text-zinc-400 leading-relaxed">
                         {resolved?.reason ||
                           'MP4 and MP3 offline downloads are enabled only for authorized Zedvevo uploads, licensed providers (Audius / Internet Archive), or direct creator-authorized HTTPS MP3/MP4 URLs.'}
                       </p>
                     </div>
                   </div>
                   {Array.isArray(resolved?.alternatives) && resolved.alternatives.length > 0 && (
-                    <div className="pt-2.5 border-t border-[#DCE6F2] space-y-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#1D5EC2]">
+                    <div className="pt-2.5 border-t border-white/10 space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8F900]">
                         Authorized Downloadable Alternatives
                       </p>
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
@@ -817,15 +817,15 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                             key={alt.id}
                             type="button"
                             onClick={() => handleUrlInputChange(alt.downloadUrl)}
-                            className="w-full text-left p-2.5 rounded-xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] flex items-center justify-between gap-2 transition-colors"
+                            className="w-full text-left p-2.5 rounded-xl bg-[#181826] hover:bg-[#222234] border border-white/10 flex items-center justify-between gap-2 transition-colors"
                           >
                             <div className="min-w-0">
-                              <p className="text-xs font-bold text-[#071B3A] truncate">{alt.title}</p>
-                              <p className="text-[11px] text-[#5A6B82] truncate">
+                              <p className="text-xs font-bold text-white truncate">{alt.title}</p>
+                              <p className="text-[11px] text-zinc-400 truncate">
                                 {alt.artistName} · {alt.providerLabel}
                               </p>
                             </div>
-                            <span className="shrink-0 px-2 py-1 rounded-lg bg-[#236BCE]/10 text-[#1D5EC2] text-[10px] font-extrabold">
+                            <span className="shrink-0 px-2 py-1 rounded-lg bg-[#C8F900]/15 text-[#C8F900] text-[10px] font-extrabold">
                               {alt.format}
                             </span>
                           </button>
@@ -841,7 +841,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                 <div className="space-y-3">
                   {mp4Qualities.length > 0 && (
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 block">
                         MP4 Video Quality
                       </label>
                       <select
@@ -849,10 +849,10 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                         disabled={isBusy}
                         onChange={(e) => setSelectedMp4QualityId(e.target.value)}
                         aria-label="Select MP4 quality"
-                        className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#C6D6EA] px-3 py-2 text-xs font-bold text-[#071B3A]"
+                        className="w-full min-h-[42px] rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs font-bold text-white"
                       >
                         {mp4Qualities.map((q) => (
-                          <option key={q.id} value={q.id}>
+                          <option key={q.id} value={q.id} className="bg-[#151520] text-white">
                             {q.label} {q.estimatedBytes ? `(~${formatBytes(q.estimatedBytes)})` : ''}
                           </option>
                         ))}
@@ -862,7 +862,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
                   {mp3Qualities.length > 0 && (
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-[#334155] block">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 block">
                         MP3 Audio Bitrate (FFmpeg)
                       </label>
                       <select
@@ -870,10 +870,10 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                         disabled={isBusy}
                         onChange={(e) => setSelectedMp3QualityId(e.target.value)}
                         aria-label="Select MP3 bitrate"
-                        className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#C6D6EA] px-3 py-2 text-xs font-bold text-[#071B3A]"
+                        className="w-full min-h-[42px] rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs font-bold text-white"
                       >
                         {mp3Qualities.map((q) => (
-                          <option key={q.id} value={q.id}>
+                          <option key={q.id} value={q.id} className="bg-[#151520] text-white">
                             {q.label} {q.estimatedBytes ? `(~${formatBytes(q.estimatedBytes)})` : ''}
                           </option>
                         ))}
@@ -892,7 +892,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                       data-zedvevo-download-cta="true"
                       disabled={isBusy}
                       onClick={() => void handleDownloadFormat('mp4')}
-                      className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#236BCE] hover:from-[#0E2B5C] hover:to-[#3B82F6] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-extrabold flex items-center justify-between gap-2 shadow-md transition-all"
+                      className="w-full min-h-[50px] px-4 py-3 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-45 disabled:cursor-not-allowed text-[#05050A] text-sm font-extrabold flex items-center justify-between gap-2 shadow-md transition-all"
                     >
                       <span className="inline-flex items-center gap-2">
                         {isBusy && activeFormatJob === 'mp4' ? (
@@ -902,7 +902,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                         )}
                         <span>MP4 – Download Video</span>
                       </span>
-                      <span className="text-xs font-mono text-blue-100 tabular-nums shrink-0">
+                      <span className="text-xs font-mono text-[#05050A]/80 tabular-nums shrink-0">
                         {activeMp4Quality.estimatedBytes ? formatBytes(activeMp4Quality.estimatedBytes) : 'HD'}
                       </span>
                     </button>
@@ -914,17 +914,17 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                       data-zedvevo-download-cta="true"
                       disabled={isBusy}
                       onClick={() => void handleDownloadFormat('mp3')}
-                      className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCE8FA] disabled:opacity-45 disabled:cursor-not-allowed border border-[#B9D2F5] text-[#071B3A] text-sm font-extrabold flex items-center justify-between gap-2 transition-all"
+                      className="w-full min-h-[50px] px-4 py-3 rounded-full bg-[#151520] hover:bg-[#1E1E2E] disabled:opacity-45 disabled:cursor-not-allowed border border-white/15 text-white text-sm font-extrabold flex items-center justify-between gap-2 transition-all"
                     >
                       <span className="inline-flex items-center gap-2">
                         {isBusy && activeFormatJob === 'mp3' ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[#236BCE] shrink-0" />
+                          <Loader2 className="w-4 h-4 animate-spin text-[#C8F900] shrink-0" />
                         ) : (
-                          <Music2 className="w-4 h-4 text-[#236BCE] shrink-0" />
+                          <Music2 className="w-4 h-4 text-[#C8F900] shrink-0" />
                         )}
                         <span>MP3 – Download Audio</span>
                       </span>
-                      <span className="text-xs font-mono text-[#1D5EC2] tabular-nums shrink-0">
+                      <span className="text-xs font-mono text-[#C8F900] tabular-nums shrink-0">
                         {activeMp3Quality.estimatedBytes
                           ? formatBytes(activeMp3Quality.estimatedBytes)
                           : `${activeMp3Quality.bitrateKbps || 192} kbps`}
@@ -936,19 +936,19 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
               {/* Real-time Processing & Download Progress */}
               {job && (job.status === 'queued' || job.status === 'processing' || savingToDevice) && (
-                <div className="p-4 rounded-2xl bg-[#071B3A] text-white border border-[#236BCE]/50 space-y-2.5">
+                <div className="p-4 rounded-2xl bg-[#181826] text-white border border-white/15 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-bold flex items-center gap-2 truncate">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA] shrink-0" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900] shrink-0" />
                       {savingToDevice ? 'Saving file to your device...' : job.stage}
                     </span>
-                    <span className="font-mono font-bold text-[#93C5FD] tabular-nums shrink-0">
+                    <span className="font-mono font-bold text-[#C8F900] tabular-nums shrink-0">
                       {savingToDevice ? `${downloadPct}%` : `${job.progress}%`}
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-white/15 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#236BCE] to-[#60A5FA] transition-all duration-200"
+                      className="h-full rounded-full bg-gradient-to-r from-[#D946EF] to-[#C8F900] transition-all duration-200"
                       style={{ width: `${Math.max(5, savingToDevice ? downloadPct : job.progress)}%` }}
                     />
                   </div>
@@ -957,16 +957,16 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
               {/* Error & Retry */}
               {errorMessage && (
-                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-xs text-rose-900 space-y-2">
+                <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-xs text-rose-200 space-y-2">
                   <div className="flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                    <AlertCircle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
                     <span>{errorMessage}</span>
                   </div>
                   {job?.status === 'failed' && (
                     <button
                       type="button"
                       onClick={() => void handleRetry()}
-                      className="px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" /> Retry Conversion
                     </button>
@@ -976,16 +976,16 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
               {/* Success & iOS / Android Save */}
               {doneMessage && (
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 space-y-2.5">
+                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 space-y-2.5">
                   <div className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
                     <span className="leading-relaxed font-medium">{doneMessage}</span>
                   </div>
                   {savedBlob && (
                     <button
                       type="button"
                       onClick={() => void handleIosShareOrSave()}
-                      className="w-full min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
+                      className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05050A] font-extrabold text-xs inline-flex items-center justify-center gap-2"
                     >
                       {ios ? <Smartphone className="w-4 h-4" /> : <HardDrive className="w-4 h-4" />}
                       {ios ? 'Save to Files / Share Sheet' : 'Download File Again'}
@@ -996,7 +996,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
             </div>
 
             {/* Bottom Secondary Actions */}
-            <div className="pt-3 border-t border-[#E6EEF8] grid grid-cols-2 gap-2">
+            <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-2">
               {onWatchInPlayer && (
                 <button
                   type="button"
@@ -1009,9 +1009,9 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                       thumbnailUrl: activeVideoMeta.thumbnailUrl,
                     })
                   }
-                  className="min-h-[40px] px-3 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center justify-center gap-1.5"
+                  className="min-h-[40px] px-3 rounded-xl bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5"
                 >
-                  <Play className="w-3.5 h-3.5 text-[#236BCE]" />
+                  <Play className="w-3.5 h-3.5 text-[#C8F900]" />
                   <span>Watch Player</span>
                 </button>
               )}
@@ -1029,9 +1029,9 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                     shareUrl,
                   });
                 }}
-                className="min-h-[40px] px-3 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center justify-center gap-1.5"
+                className="min-h-[40px] px-3 rounded-xl bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5"
               >
-                <Share2 className="w-3.5 h-3.5 text-[#236BCE]" />
+                <Share2 className="w-3.5 h-3.5 text-[#C8F900]" />
                 <span>Share Video</span>
               </button>
             </div>

@@ -688,9 +688,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Uploading release"
-        className="fixed inset-0 z-[90] bg-gradient-to-b from-[#041126] via-[#071B3A] to-[#0A2550] text-white flex items-center justify-center p-5 overflow-y-auto"
+        className="fixed inset-0 z-[90] zed-obsidian-backdrop bg-[#05050A]/95 text-white flex items-center justify-center p-5 overflow-y-auto"
       >
-        <div className="w-full max-w-md rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-[#4B92FF]/30 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.75)] p-7 sm:p-8 text-center space-y-6">
+        <div className="w-full max-w-md rounded-3xl bg-[#11111A]/95 backdrop-blur-2xl border border-[#D946EF]/35 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.85)] p-7 sm:p-8 text-center space-y-6">
           {/* Status Icon Ring */}
           <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
             {isSuccess ? (
@@ -703,10 +703,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </div>
             ) : (
               <>
-                <div className="absolute inset-0 rounded-full border-4 border-[#4B92FF]/20" />
-                <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#4B92FF] border-r-[#7AB3FF] animate-spin" />
-                <div className="w-16 h-16 rounded-full bg-[#236BCE]/30 border border-[#4B92FF]/45 flex items-center justify-center">
-                  <UploadCloud className="w-8 h-8 text-[#7AB3FF]" />
+                <div className="absolute inset-0 rounded-full border-4 border-[#C8F900]/20" />
+                <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#C8F900] border-r-[#D946EF] animate-spin" />
+                <div className="w-16 h-16 rounded-full bg-[#D946EF]/20 border border-[#D946EF]/45 flex items-center justify-center">
+                  <UploadCloud className="w-8 h-8 text-[#C8F900]" />
                 </div>
               </>
             )}
@@ -725,26 +725,26 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   ? 'Upload Paused'
                   : `Uploading Your ${uploadType === 'song' ? 'Song' : 'Video'}...`}
             </h2>
-            <p className="text-sm font-semibold text-blue-100/90 truncate">{title}</p>
+            <p className="text-sm font-semibold text-zinc-200 truncate">{title}</p>
             {(providerTxId || paymentReference) && (
-              <p className="text-[11px] font-mono text-blue-200/75 break-all">
+              <p className="text-[11px] font-mono text-zinc-400 break-all">
                 Ref: {providerTxId || paymentReference}
               </p>
             )}
           </div>
 
           {/* Live Progress Bar & Step */}
-          <div className="rounded-2xl bg-[#041126]/65 border border-white/10 p-4 space-y-3 text-left">
+          <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 space-y-3 text-left">
             <div className="flex items-center justify-between gap-2 text-xs font-bold">
-              <span className="text-blue-100 truncate flex items-center gap-2">
-                {isSubmitting && <Loader2 className="w-3.5 h-3.5 text-[#4B92FF] animate-spin shrink-0" />}
+              <span className="text-zinc-200 truncate flex items-center gap-2">
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 text-[#C8F900] animate-spin shrink-0" />}
                 <span className="truncate">
                   {isSuccess
                     ? 'Refreshing to open your copyable share link...'
                     : uploadProgress?.stepLabel || 'Starting upload & processing media...'}
                 </span>
               </span>
-              <span className="text-[#7AB3FF] font-extrabold tabular-nums shrink-0">{pct}%</span>
+              <span className="text-[#C8F900] font-extrabold tabular-nums shrink-0">{pct}%</span>
             </div>
             <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
               <div
@@ -753,7 +753,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     ? 'bg-emerald-400'
                     : isWarning
                       ? 'bg-amber-400'
-                      : 'bg-gradient-to-r from-[#236BCE] via-[#4B92FF] to-[#7AB3FF]'
+                      : 'bg-gradient-to-r from-[#D946EF] via-[#C8F900] to-[#D4FF26]'
                 }`}
                 style={{ width: `${pct}%` }}
               />
@@ -767,7 +767,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 {uploadProgress.statusMsg.text}
               </p>
             ) : (
-              <p className="text-[11px] text-blue-200/80 leading-relaxed">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
                 Please keep this page open until your upload finishes. Once complete, the app will automatically refresh so you can copy and share your link.
               </p>
             )}
@@ -780,7 +780,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <button
                   type="button"
                   onClick={uploadProgress.onRetryUpload}
-                  className="w-full sm:flex-1 bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-3 px-4 rounded-2xl text-xs shadow-lg"
+                  className="w-full sm:flex-1 zed-btn-gold font-extrabold py-3 px-4 rounded-full text-xs shadow-lg"
                 >
                   Retry Upload (No Extra Charge)
                 </button>
@@ -789,7 +789,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <button
                   type="button"
                   onClick={uploadProgress.onClose}
-                  className={`w-full sm:flex-1 font-bold py-3 px-4 rounded-2xl text-xs ${
+                  className={`w-full sm:flex-1 font-bold py-3 px-4 rounded-full text-xs ${
                     isSuccess
                       ? 'bg-emerald-500 hover:bg-emerald-600 text-white'
                       : 'bg-white/10 hover:bg-white/20 border border-white/20 text-white'
@@ -806,41 +806,41 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="ios-sheet max-w-md w-full p-6 md:p-7 space-y-5 shadow-2xl border border-[#DCE6F2] max-h-[90vh] overflow-y-auto">
-        <div className="text-center border-b border-[#E8EEF6] pb-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="ios-sheet max-w-md w-full p-6 md:p-7 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div className="text-center border-b border-white/10 pb-4">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8F900]">
             {uploadType === 'song' ? 'Song Upload Only Fee (Lipila)' : 'Video Upload Only Fee (Lipila)'}
           </p>
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A] mt-1 line-clamp-1">
+          <h3 className="font-display text-lg font-extrabold text-white mt-1 line-clamp-1">
             {uploadType === 'song' ? 'Publish Song Release' : 'Publish Video Release'}
           </h3>
-          <p className="text-xs text-[#5A6B82] truncate mt-0.5">{title}</p>
-          <p className="text-3xl font-extrabold text-[#071B3A] mt-2 tabular-nums">
+          <p className="text-xs text-zinc-400 truncate mt-0.5">{title}</p>
+          <p className="text-3xl font-extrabold text-white mt-2 tabular-nums">
             {isAdmin ? (
               <>
-                FREE <span className="text-xs text-emerald-600 font-bold">ADMIN ACCESS</span>
+                FREE <span className="text-xs text-emerald-400 font-bold">ADMIN ACCESS</span>
               </>
             ) : activeFeeZmw <= 0 ? (
               <>
-                FREE <span className="text-xs text-emerald-600 font-bold">PROMO / ZERO FEE</span>
+                FREE <span className="text-xs text-emerald-400 font-bold">PROMO / ZERO FEE</span>
               </>
             ) : (
               <>
-                K{activeFeeZmw} <span className="text-xs text-[#5A6B82] font-bold">ZMW</span>
+                K{activeFeeZmw} <span className="text-xs text-zinc-400 font-bold">ZMW</span>
               </>
             )}
           </p>
           {!isFreeUpload && !isZm && (
-            <p className="text-[11px] font-semibold text-[#236BCE] mt-0.5 tabular-nums">
+            <p className="text-[11px] font-semibold text-[#C8F900] mt-0.5 tabular-nums">
               {formatZmwWithLocal(activeFeeZmw, selectedCountry)}
             </p>
           )}
         </div>
 
         {integrationsStatus && !integrationsStatus.lipila.configured && !isFreeUpload && (
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+          <div className="bg-amber-500/15 border border-amber-400/35 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
             <span>
               Gateway payment credentials are not configured on the server yet. Real Mobile Money verification requires server-side API keys.
             </span>
@@ -851,9 +851,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {(phase === 'select' || phase === 'initiating') && (
           <form onSubmit={handleInitiatePayment} className="space-y-4">
             {isFreeUpload ? (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900 space-y-1">
-                <p className="font-extrabold flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />{' '}
+              <div className="bg-emerald-500/15 border border-emerald-400/35 rounded-2xl p-4 text-xs text-emerald-200 space-y-1">
+                <p className="font-extrabold flex items-center gap-1.5 text-white">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />{' '}
                   {isAdmin ? 'Admin Free Access Enabled' : 'Free Upload Active'}
                 </p>
                 <p className="text-[11px] leading-relaxed">
@@ -865,29 +865,29 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             ) : (
               <>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">
                     Country &amp; Currency
                   </label>
-                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                    <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                  <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2">
+                    <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                     <select
                       value={selectedCountry.code}
                       onChange={(e) => {
                         const info = findCountryInfo(e.target.value);
                         setCountryCode(info.code);
                       }}
-                      className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
+                      className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none"
                     >
-                      <optgroup label="African Countries">
+                      <optgroup label="African Countries" className="bg-[#151520] text-white">
                         {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
-                          <option key={c.code} value={c.code}>
+                          <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                             {c.name} ({c.currency})
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="International">
+                      <optgroup label="International" className="bg-[#151520] text-white">
                         {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
-                          <option key={c.code} value={c.code}>
+                          <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                             {c.name} ({c.currency})
                           </option>
                         ))}
@@ -897,7 +897,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                  <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                     Payment Method
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -906,22 +906,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       onClick={() => setPayMethod('mobile_money')}
                       className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                         payMethod === 'mobile_money'
-                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                          ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                          : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                       }`}
                     >
-                      <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                      <Smartphone className="w-4 h-4 text-[#C8F900]" /> Mobile Money
                     </button>
                     <button
                       type="button"
                       onClick={() => setPayMethod('card')}
                       className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                         payMethod === 'card'
-                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                          ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                          : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                       }`}
                     >
-                      <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                      <CreditCard className="w-4 h-4 text-[#D946EF]" /> Visa / Mastercard
                     </button>
                   </div>
                 </div>
@@ -929,7 +929,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 {payMethod === 'mobile_money' && (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-[#071B3A] mb-2">
+                      <label className="block text-xs font-bold text-zinc-200 mb-2">
                         Select Mobile Money Network
                       </label>
                       <div className="space-y-2">
@@ -940,22 +940,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                             onClick={() => setNetwork(net.name)}
                             className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
                               network === net.name
-                                ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
-                                : 'border-[#DCE6F2] bg-white text-[#142238] hover:bg-[#F5F7FA]'
+                                ? 'border-[#C8F900] bg-[#C8F900]/15 text-white'
+                                : 'border-white/10 bg-[#151520] text-zinc-200 hover:bg-white/10'
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <Smartphone className="w-4 h-4 text-[#236BCE]" />
+                              <Smartphone className="w-4 h-4 text-[#C8F900]" />
                               <span className="text-xs font-extrabold">{net.name}</span>
                             </div>
-                            <span className="text-[11px] font-semibold text-[#5A6B82]">{net.hint}</span>
+                            <span className="text-[11px] font-semibold text-zinc-400">{net.hint}</span>
                           </button>
                         ))}
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                      <label className="block text-xs font-bold text-zinc-200 mb-1">
                         Mobile Money Number
                       </label>
                       <input
@@ -964,15 +964,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                         value={phoneNumber}
                         onChange={(e) => setPhoneNumber(e.target.value)}
                         placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                        className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                     </div>
                   </>
                 )}
 
                 {payMethod === 'card' && (
-                  <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
-                    <p className="text-[11px] font-extrabold text-[#071B3A]">
+                  <div className="space-y-2.5 bg-[#151520] border border-white/10 rounded-2xl p-3.5">
+                    <p className="text-[11px] font-extrabold text-white">
                       Cardholder &amp; Billing Details
                     </p>
                     <input
@@ -981,7 +981,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       value={cardHolderName}
                       onChange={(e) => setCardHolderName(e.target.value)}
                       placeholder="Cardholder full name"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <input
                       type="email"
@@ -989,7 +989,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       value={cardEmail}
                       onChange={(e) => setCardEmail(e.target.value)}
                       placeholder="Billing email address"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
@@ -998,18 +998,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                         value={cardPhone}
                         onChange={(e) => setCardPhone(e.target.value)}
                         placeholder={`Phone (${selectedCountry.dialCode})`}
-                        className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                       <input
                         type="text"
                         value={cardCity}
                         onChange={(e) => setCardCity(e.target.value)}
                         placeholder="Billing city"
-                        className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                     </div>
-                    <p className="text-[10px] text-[#5A6B82] leading-snug">
-                      For your security, <strong>card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
+                    <p className="text-[10px] text-zinc-400 leading-snug">
+                      For your security, <strong className="text-zinc-200">card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
                     </p>
                   </div>
                 )}
@@ -1017,7 +1017,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
 
             {errorDetail && (
-              <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-semibold text-amber-200 bg-amber-500/15 border border-amber-400/35 rounded-xl px-3 py-2">
                 {errorDetail}
               </p>
             )}
@@ -1025,7 +1025,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <button
               type="submit"
               disabled={phase === 'initiating'}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
+              className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-full text-xs flex items-center justify-center gap-1.5 transition-colors"
             >
               {isFreeUpload ? <ShieldCheck className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
               {phase === 'initiating'
@@ -1046,7 +1046,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="w-full text-center text-xs text-[#5A6B82] hover:text-[#071B3A] font-semibold"
+              className="w-full text-center text-xs text-zinc-400 hover:text-white font-semibold"
             >
               Cancel Upload
             </button>
@@ -1056,30 +1056,30 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {/* Phase: Awaiting Mobile Money Approval */}
         {phase === 'awaiting_approval' && (
           <div className="space-y-4">
-            <div className="bg-[#EDF3FC] border border-[#236BCE]/30 rounded-2xl p-4 space-y-2.5 text-xs">
-              <div className="flex items-center gap-2 font-extrabold text-[#071B3A]">
-                <Clock className="w-4 h-4 text-[#236BCE]" />
+            <div className="bg-[#151520] border border-[#D946EF]/35 rounded-2xl p-4 space-y-2.5 text-xs">
+              <div className="flex items-center gap-2 font-extrabold text-white">
+                <Clock className="w-4 h-4 text-[#C8F900]" />
                 {cardCheckoutUrl
                   ? `Complete K${activeFeeZmw} Card Checkout`
                   : `Approve K${activeFeeZmw} Payment on Your Phone`}
               </div>
               <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
-                <span className="text-[#5A6B82]">Amount:</span>
-                <span className="font-bold text-[#071B3A] tabular-nums">K{activeFeeZmw} ZMW</span>
-                <span className="text-[#5A6B82]">Method:</span>
-                <span className="font-bold text-[#071B3A]">{cardCheckoutUrl ? 'Visa / Mastercard' : network}</span>
+                <span className="text-zinc-400">Amount:</span>
+                <span className="font-bold text-[#C8F900] tabular-nums">K{activeFeeZmw} ZMW</span>
+                <span className="text-zinc-400">Method:</span>
+                <span className="font-bold text-white">{cardCheckoutUrl ? 'Visa / Mastercard' : network}</span>
                 {!cardCheckoutUrl && (
                   <>
-                    <span className="text-[#5A6B82]">Phone Number:</span>
-                    <span className="font-bold text-[#071B3A]">{phoneNumber}</span>
+                    <span className="text-zinc-400">Phone Number:</span>
+                    <span className="font-bold text-white">{phoneNumber}</span>
                   </>
                 )}
-                <span className="text-[#5A6B82]">Reference:</span>
-                <span className="font-mono font-bold text-[#071B3A] break-all">{paymentReference}</span>
+                <span className="text-zinc-400">Reference:</span>
+                <span className="font-mono font-bold text-white break-all">{paymentReference}</span>
                 {merchantAccount && (
                   <>
-                    <span className="text-[#5A6B82]">Merchant:</span>
-                    <span className="font-bold text-[#071B3A]">{merchantAccount}</span>
+                    <span className="text-zinc-400">Merchant:</span>
+                    <span className="font-bold text-white">{merchantAccount}</span>
                   </>
                 )}
               </div>
@@ -1088,7 +1088,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   href={cardCheckoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-3 px-3 rounded-xl text-xs"
+                  className="inline-flex items-center justify-center gap-2 w-full zed-btn-gold font-extrabold py-3 px-3 rounded-full text-xs transition-colors"
                 >
                   <CreditCard className="w-3.5 h-3.5 shrink-0" />
                   <span>Enter Card Number, Expiry &amp; CVV</span>
@@ -1096,14 +1096,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </a>
               )}
               {merchantInstructions && (
-                <p className="text-[11px] text-[#142238] bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
+                <p className="text-[11px] text-zinc-200 bg-[#0B0B12] rounded-xl p-2.5 border border-white/10">
                   {merchantInstructions}
                 </p>
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs text-[#5A6B82]">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[#236BCE]">
+            <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#C8F900]">
                 <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
                 {pollTimedOut ? 'Confirmation taking longer than expected' : 'Verifying payment confirmation with Lipila...'}
               </span>
@@ -1111,7 +1111,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
 
             {pollTimedOut && (
-              <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-[11px] text-red-900 space-y-1">
+              <div className="bg-rose-500/15 border border-rose-400/35 rounded-xl p-3 text-[11px] text-rose-200 space-y-1">
                 <p className="font-bold">Payment confirmation timed out</p>
                 <p>If you approved the prompt, tap Check Status below. If it was cancelled or timed out, tap Retry Payment.</p>
               </div>
@@ -1121,7 +1121,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               type="button"
               disabled={checkingStatus}
               onClick={() => void checkStatusOnce(paymentReference)}
-              className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
+              className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-full text-xs flex items-center justify-center gap-1.5 transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
               {checkingStatus ? 'Checking with Lipila...' : 'Check Status'}
@@ -1134,7 +1134,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 setErrorDetail('');
                 setPollTimedOut(false);
               }}
-              className="w-full text-center text-xs text-[#5A6B82] hover:text-[#071B3A] font-semibold"
+              className="w-full text-center text-xs text-zinc-400 hover:text-white font-semibold"
             >
               {pollTimedOut ? 'Retry Payment with Same or Another Number' : 'Try Another Number or Cancel'}
             </button>
@@ -1144,28 +1144,28 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {/* Phase: Insufficient Funds (Clear Red FAILED Badge + Exact Reason + Retry Payment) */}
         {phase === 'insufficient_funds' && (
           <div className="space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-400 flex items-center justify-center mx-auto">
               <XCircle className="w-7 h-7" />
             </div>
             <div className="flex justify-center">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
                 <XCircle className="w-3.5 h-3.5" /> FAILED
               </span>
             </div>
             <div className="space-y-2">
-              <h4 className="font-display text-lg font-extrabold text-red-700 tracking-wide">
+              <h4 className="font-display text-lg font-extrabold text-rose-400 tracking-wide">
                 PAYMENT FAILED
               </h4>
-              <p className="text-xs font-semibold text-[#142238]">
+              <p className="text-xs font-semibold text-zinc-200">
                 {errorDetail || 'Your mobile-money account has insufficient funds to complete this payment.'}
               </p>
-              <p className="text-xs font-extrabold text-[#071B3A]">
+              <p className="text-xs font-extrabold text-white">
                 Upload fee: {isFreeUpload ? 'Free (K0 ZMW)' : `K${activeFeeZmw} ZMW`}
               </p>
               {paymentReference && (
-                <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
+                <p className="text-[11px] font-mono text-zinc-400">Ref: {paymentReference}</p>
               )}
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Please top up your mobile-money account and tap Retry Payment. Your upload details are preserved.
               </p>
             </div>
@@ -1176,14 +1176,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   setPhase('select');
                   setErrorDetail('');
                 }}
-                className="bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-2xl text-xs"
+                className="bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-full text-xs"
               >
                 Retry Payment
               </button>
               <button
                 type="button"
                 onClick={onCancel}
-                className="bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-3 rounded-2xl text-xs"
+                className="bg-[#151520] hover:bg-white/10 border border-white/15 text-white font-bold py-3 rounded-full text-xs"
               >
                 Cancel Upload
               </button>
@@ -1194,16 +1194,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {/* Phase: Failed / Declined / Cancelled / Timeout */}
         {(phase === 'failed' || phase === 'network_error') && (
           <div className="space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-400 flex items-center justify-center mx-auto">
               {phase === 'network_error' ? <WifiOff className="w-6 h-6" /> : <XCircle className="w-7 h-7" />}
             </div>
             <div className="flex justify-center">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
                 <XCircle className="w-3.5 h-3.5" /> FAILED
               </span>
             </div>
             <div className="space-y-1.5">
-              <h4 className="font-display text-base font-extrabold text-red-700 tracking-wide">
+              <h4 className="font-display text-base font-extrabold text-rose-400 tracking-wide">
                 {phase === 'network_error'
                   ? 'NETWORK CONNECTION ISSUE'
                   : failedStatusKind === 'cancelled'
@@ -1212,13 +1212,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       ? 'PAYMENT EXPIRED'
                       : 'PAYMENT FAILED'}
               </h4>
-              <p className="text-xs font-semibold text-[#142238] leading-relaxed">
+              <p className="text-xs font-semibold text-zinc-200 leading-relaxed">
                 {errorDetail || 'Payment could not be verified. Your upload was not published.'}
               </p>
               {paymentReference && (
-                <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
+                <p className="text-[11px] font-mono text-zinc-400">Ref: {paymentReference}</p>
               )}
-              <p className="text-[11px] text-[#5A6B82]">
+              <p className="text-[11px] text-zinc-400">
                 Your upload details remain saved — tap Retry Payment to try again.
               </p>
             </div>
@@ -1228,7 +1228,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   type="button"
                   disabled={checkingStatus}
                   onClick={() => void checkStatusOnce(paymentReference)}
-                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 rounded-full text-xs"
                 >
                   {checkingStatus ? 'Checking with Lipila...' : 'Re-Check Payment Status'}
                 </button>
@@ -1240,14 +1240,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     setPhase('select');
                     setErrorDetail('');
                   }}
-                  className="bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-full text-xs"
                 >
                   Retry Payment
                 </button>
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-2.5 rounded-2xl text-xs"
+                  className="bg-[#151520] hover:bg-white/10 border border-white/15 text-white font-bold py-2.5 rounded-full text-xs"
                 >
                   Cancel Upload
                 </button>

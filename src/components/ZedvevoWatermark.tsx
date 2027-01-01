@@ -26,7 +26,7 @@ export const ZedvevoWatermark: React.FC<ZedvevoWatermarkProps> = ({
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none select-none absolute ${posClass} ${sizeClass} flex items-center gap-1 rounded bg-[#071B3A]/65 backdrop-blur-sm border border-white/15 shadow-sm z-10 ${className}`}
+      className={`pointer-events-none select-none absolute ${posClass} ${sizeClass} flex items-center gap-1 rounded bg-[#05050A]/75 backdrop-blur-sm border border-white/15 shadow-sm z-10 ${className}`}
     >
       <img
         src="/assets/zedvevo-icon.svg"

@@ -1,5 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 36" fill="none">
-  <rect x="1" y="1" width="34" height="34" rx="10" fill="#071B3A" stroke="#236BCE" stroke-width="1.5"/>
-  <path d="M13 10.5v15l12-7.5-12-7.5z" fill="#FFFFFF"/>
-  <text x="43" y="24" font-family="Plus Jakarta Sans, system-ui, -apple-system, sans-serif" font-weight="800" font-size="18" fill="#FFFFFF" letter-spacing="-0.4">ZED<tspan fill="#60A5FA">VEVO</tspan></text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 162 40" fill="none">
+  <defs>
+    <linearGradient id="zvLogoTri" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E879F9"/>
+      <stop offset="50%" stop-color="#9333EA"/>
+      <stop offset="100%" stop-color="#5B21B6"/>
+    </linearGradient>
+    <linearGradient id="zvLogoZ" x1="10" y1="10" x2="32" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="37" height="37" rx="11" fill="#0B0718" stroke="#9333EA" stroke-opacity="0.7" stroke-width="1.5"/>
+  <path d="M10.5 9.2C10.5 7.4 12.5 6.3 14.0 7.3L30.8 18.0C32.2 18.9 32.2 21.1 30.8 22.0L14.0 32.7C12.5 33.7 10.5 32.6 10.5 30.8V9.2Z" fill="url(#zvLogoTri)"/>
+  <path d="M14.5 13.5H26.5L16.5 24.5H27.2" stroke="url(#zvLogoZ)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="46" y="26.5" font-family="Plus Jakarta Sans, system-ui, -apple-system, sans-serif" font-weight="800" font-size="20" fill="#FFFFFF" letter-spacing="0.4">ZEDVEVO</text>
 </svg>

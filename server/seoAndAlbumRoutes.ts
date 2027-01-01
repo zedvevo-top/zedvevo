@@ -54,6 +54,7 @@ import {
 import {
   fetchExistingSupabasePayload,
   listSupabaseRows,
+  pushBatchToSupabase,
   resolveReadClient,
   resolveWriteClient,
 } from './supabaseService.ts';
@@ -112,6 +113,13 @@ export interface SeoAndAlbumRouteDeps {
     effectiveVideoFeeZmw: number;
     effectiveAlbumFeeZmw: number;
   }>;
+  broadcastRealtimeEvent?: (ev: {
+    table: 'app_settings' | 'music_tracks' | 'albums' | 'videos';
+    eventType: 'INSERT' | 'UPDATE' | 'DELETE' | 'REFRESH';
+    id: string;
+    record?: Record<string, unknown> | null;
+  }) => void;
+  invalidatePublicCatalogCache?: () => void;
 }
 
 function parseSingleCookie(cookieHeader: string | undefined, name: string): string | undefined {
@@ -167,6 +175,20 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
       return false;
     }
     return true;
+  };
+
+  const emitSeoRealtime = (action: string, detail?: Record<string, unknown>) => {
+    deps.broadcastRealtimeEvent?.({
+      table: 'app_settings',
+      eventType: 'UPDATE',
+      id: 'seo_center_live',
+      record: {
+        id: 'seo_center_live',
+        action,
+        updatedAt: new Date().toISOString(),
+        ...(detail || {}),
+      },
+    });
   };
 
   // =========================================================================
@@ -307,6 +329,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           res.status(400).type('html').send(renderGoogleCallbackHtml(false, result.error || 'Token exchange failed.'));
           return;
         }
+        emitSeoRealtime('google_connected', { accountEmail: result.email || '' });
         res
           .status(200)
           .type('html')
@@ -418,6 +441,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
     deps.safeAsync(async (req: AuthReq, res: Response) => {
       if (!requireAdmin(req, res)) return;
       await disconnectGoogleSeo({ uid: req.uid!, email: req.userEmail || '' }, deps.extractSupabaseToken(req));
+      emitSeoRealtime('google_disconnected');
       res.json({ ok: true });
     })
   );
@@ -431,6 +455,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      if (result.ok) emitSeoRealtime('txt_token_requested');
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -444,6 +469,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('domain_verified_checked', { ok: result.ok });
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -479,6 +505,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         deps.extractSupabaseToken(req)
       );
       const testRes = await testVercelConnection({ uid: req.uid!, email: req.userEmail || '' }, deps.extractSupabaseToken(req));
+      emitSeoRealtime('vercel_config_updated', { connected: testRes.ok });
       res.json({ ok: true, connected: testRes.ok, testError: testRes.error, recordCount: testRes.records.length });
     })
   );
@@ -507,6 +534,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('vercel_disconnected');
       res.json({ ok: true });
     })
   );
@@ -520,6 +548,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('vercel_tested', { ok: result.ok });
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -546,6 +575,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      if (result.ok) emitSeoRealtime('vercel_txt_created');
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -579,6 +609,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('sitemaps_rebuilt', { totalUrls: built.counts.total });
       res.json({ ok: true, counts: built.counts, builtAt: built.builtAt, files: Object.keys(built.files) });
     })
   );
@@ -594,6 +625,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         { bypassThrottle: true, sbToken: deps.extractSupabaseToken(req) }
       );
+      emitSeoRealtime('sitemap_submitted', { ok: result.ok });
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -680,6 +712,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('url_inspected', { url: rawUrl, ok: result.ok });
       res.status(result.ok ? 200 : 400).json(result);
     })
   );
@@ -693,6 +726,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         { uid: req.uid!, email: req.userEmail || '' },
         deps.extractSupabaseToken(req)
       );
+      emitSeoRealtime('audit_completed', { score: report.score });
       res.json({ ok: true, report });
     })
   );
@@ -702,10 +736,15 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
     deps.requireFirebaseAuth,
     deps.safeAsync(async (req: AuthReq, res: Response) => {
       if (!requireAdmin(req, res)) return;
+      const sbToken = deps.extractSupabaseToken(req);
       const body = (req.body || {}) as {
         autoSitemapResubmit?: boolean;
         autoDiscoveryEnabled?: boolean;
         inspectionRateLimitPerMin?: number;
+        seoMetaTitle?: string;
+        seoMetaDescription?: string;
+        seoKeywords?: string;
+        appName?: string;
       };
       const updated = await saveSeoConfig(
         {
@@ -715,20 +754,61 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
             ? { inspectionRateLimitPerMin: Math.min(Math.max(Number(body.inspectionRateLimitPerMin), 1), 60) }
             : {}),
         },
-        deps.extractSupabaseToken(req)
+        sbToken
       );
+
+      let mergedAdminSettings: Record<string, unknown> | null = null;
+      const hasGlobalMeta =
+        typeof body.seoMetaTitle === 'string' ||
+        typeof body.seoMetaDescription === 'string' ||
+        typeof body.seoKeywords === 'string' ||
+        typeof body.appName === 'string';
+      if (hasGlobalMeta) {
+        const existing =
+          (await fetchExistingSupabasePayload('app_settings', 'admin_settings', { userAccessToken: sbToken }).catch(
+            () => null
+          )) || {};
+        mergedAdminSettings = {
+          ...existing,
+          id: 'admin_settings',
+          ...(typeof body.seoMetaTitle === 'string' ? { seoMetaTitle: body.seoMetaTitle.trim().slice(0, 120) } : {}),
+          ...(typeof body.seoMetaDescription === 'string'
+            ? { seoMetaDescription: body.seoMetaDescription.trim().slice(0, 320) }
+            : {}),
+          ...(typeof body.seoKeywords === 'string' ? { seoKeywords: body.seoKeywords.trim().slice(0, 300) } : {}),
+          ...(typeof body.appName === 'string' && body.appName.trim()
+            ? { appName: body.appName.trim().slice(0, 80) }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        await pushBatchToSupabase(
+          { app_settings: [mergedAdminSettings] },
+          { userAccessToken: sbToken }
+        ).catch(() => {});
+        deps.invalidatePublicCatalogCache?.();
+        deps.broadcastRealtimeEvent?.({
+          table: 'app_settings',
+          eventType: 'UPDATE',
+          id: 'admin_settings',
+          record: mergedAdminSettings,
+        });
+      }
+
       await appendSeoActivity(
         {
           category: 'settings',
-          action: 'Updated SEO Automation Settings',
+          action: 'Updated SEO Automation & Metadata Settings',
           status: 'ok',
-          details: `autoResubmit=${updated.autoSitemapResubmit}, autoDiscovery=${updated.autoDiscoveryEnabled}, rateLimit=${updated.inspectionRateLimitPerMin}/min`,
+          details: `autoResubmit=${updated.autoSitemapResubmit}, autoDiscovery=${updated.autoDiscoveryEnabled}, rateLimit=${updated.inspectionRateLimitPerMin}/min${
+            hasGlobalMeta ? ', globalMetaUpdated=true' : ''
+          }`,
           actorId: req.uid,
           actorEmail: req.userEmail,
         },
-        deps.extractSupabaseToken(req)
+        sbToken
       );
-      res.json({ ok: true, config: updated });
+      emitSeoRealtime('settings_updated');
+      res.json({ ok: true, config: updated, adminSettings: mergedAdminSettings });
     })
   );
 

@@ -7,6 +7,8 @@ import {
   User,
   auth,
   onAuthStateChanged,
+  onPasswordRecovery,
+  completePasswordRecovery,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -1004,8 +1006,8 @@ interface ZedvevoContextType {
   authReady: boolean;
   firebaseUser: User | null;
   isAuthModalOpen: boolean;
-  authModalMode: 'login' | 'register';
-  openAuthModal: (mode?: 'login' | 'register') => void;
+  authModalMode: 'login' | 'register' | 'recovery';
+  openAuthModal: (mode?: 'login' | 'register' | 'recovery') => void;
   closeAuthModal: () => void;
   currentProfile: PublicProfile | null;
   currentPrivateUser: UserPrivate | null;
@@ -1161,6 +1163,7 @@ interface ZedvevoContextType {
     photoFile?: File | null;
   }) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  resetPasswordFromRecovery: (newPassword: string) => Promise<void>;
   setOrUpdateAccountPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   signOutUser: () => Promise<void>;
   updateMyAccountRole: (role: AccountRole) => Promise<void>;
@@ -1813,7 +1816,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authReady, setAuthReady] = useState(Boolean(initialUser || initialAuthCache));
   const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'recovery'>('login');
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(() => {
     if (initialUser) {
       return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, pickBootArray(bootInit?.profiles, cachedInit.profiles, 'profiles'));
@@ -2477,7 +2480,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const openAuthModal = (mode: 'login' | 'register' = 'login') => {
+  const openAuthModal = (mode: 'login' | 'register' | 'recovery' = 'login') => {
     setAuthModalMode(mode);
     setIsAuthModalOpen(true);
   };
@@ -3013,6 +3016,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     fetchOfficialChannelVideos(true).catch(() => {});
     void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: true });
   }, [adminSettings.youtubeSyncVersion]);
+
+  // Open password reset modal automatically when returning from a Supabase recovery email link
+  useEffect(() => {
+    const unsubscribeRecovery = onPasswordRecovery(() => {
+      setAuthModalMode('recovery');
+      setIsAuthModalOpen(true);
+    });
+    return () => unsubscribeRecovery();
+  }, []);
 
   // Auth listener & immediate session login + background doc bootstrap
   useEffect(() => {
@@ -5154,8 +5166,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   // Auth Actions
-  const formatFirebaseAuthError = (err: unknown): string => {
-    const code = (err as { code?: string } | null)?.code || '';
+  const formatFirebaseAuthError = (
+    err: unknown,
+    context: 'auth' | 'reset' | 'password' = 'auth'
+  ): string => {
+    const errObj = (err && typeof err === 'object' ? err : null) as
+      | { code?: unknown; message?: unknown; error_description?: unknown; error?: unknown }
+      | null;
+    const code = typeof errObj?.code === 'string' ? errObj.code.trim() : '';
+    const rawMsg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+        ? err
+        : typeof errObj?.message === 'string'
+        ? errObj.message
+        : typeof errObj?.error_description === 'string'
+        ? errObj.error_description
+        : typeof errObj?.error === 'string'
+        ? errObj.error
+        : '';
+    const trimmedRaw = rawMsg.trim();
+    const message =
+      !trimmedRaw ||
+      trimmedRaw === '{}' ||
+      trimmedRaw === '[object Object]' ||
+      trimmedRaw.toLowerCase() === 'null' ||
+      trimmedRaw.toLowerCase() === 'undefined'
+        ? ''
+        : trimmedRaw;
+    const lowerMsg = message.toLowerCase();
     if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
       return 'Email & password sign-in is currently unavailable. Please contact support.';
     }
@@ -5165,13 +5205,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (code === 'auth/email-already-in-use') {
       return 'An account with this email already exists. Switch to Sign In or use Forgot Password to set your password.';
     }
-    if (code === 'auth/too-many-requests') {
-      return 'Too many login attempts. Wait a few minutes or reset your password to continue.';
+    if (code === 'auth/too-many-requests' || code === 'over_request_rate_limit') {
+      return 'Too many attempts. Wait a few minutes or try again shortly.';
+    }
+    if (code === 'over_email_send_rate_limit') {
+      return 'Password reset email limit reached. Please wait a while before trying again (or configure Custom SMTP in Admin -> System Operations).';
     }
     if (code === 'auth/user-disabled') {
       return 'This account has been suspended. Please contact Zedvevo support.';
     }
-    if (code === 'auth/weak-password') {
+    if (code === 'auth/weak-password' || code === 'weak_password') {
       return 'Password must be at least 6 characters.';
     }
     if (code === 'auth/missing-password') {
@@ -5181,10 +5224,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return 'Please enter a valid email address.';
     }
     if (code === 'auth/network-request-failed') {
-      return 'Network error while connecting to the sign-in service. Check your connection and try again.';
+      return 'Network error while connecting to the authentication service. Check your connection and try again.';
     }
     if (code === 'auth/unauthorized-domain' || code === 'auth/unauthorized-continue-uri') {
       return 'This domain is not authorized for email auth links yet. Try resetting your password from the main app domain.';
+    }
+    if (message && !lowerMsg.startsWith('firebase:')) {
+      return message;
+    }
+    if (context === 'reset') {
+      return code
+        ? `Unable to send password reset email (${code}). Ensure SMTP is configured in Admin -> System Operations or Supabase Dashboard -> Authentication -> SMTP Settings.`
+        : 'Unable to send password reset email. The mail server returned an empty response ({}). Configure Custom SMTP in Admin -> System Operations -> Email Delivery & SMTP Settings.';
+    }
+    if (context === 'password') {
+      return code
+        ? `Unable to update your password (${code}). Please try again.`
+        : 'Unable to update your password. Please try again.';
     }
     if (code) {
       return `Unable to complete sign in (${code}). Please check your details and try again.`;
@@ -5397,7 +5453,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await sendPasswordResetEmail(auth, cleanEmail);
     } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
+      throw new Error(formatFirebaseAuthError(err, 'reset'));
+    }
+  };
+
+  const resetPasswordFromRecovery = async (newPassword: string) => {
+    if (!newPassword || newPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters.');
+    }
+    try {
+      await completePasswordRecovery(newPassword);
+      setFirebaseUser(auth.currentUser);
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err, 'password'));
     }
   };
 
@@ -5409,7 +5477,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (newPassword.length < 6) {
       throw new Error('New password must be at least 6 characters.');
     }
-    const usesPassword = user.providerData.some((p) => p.providerId === 'password');
+    const usesPassword = user.providerData.some(
+      (p) => p.providerId === 'password' || p.providerId === 'email'
+    );
     try {
       if (!usesPassword) {
         const credential = EmailAuthProvider.credential(user.email, newPassword);
@@ -5425,10 +5495,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await updatePassword(user, newPassword);
     } catch (err) {
       const code = (err as { code?: string } | null)?.code || '';
-      if (code === 'auth/requires-recent-login') {
+      if (code === 'auth/requires-recent-login' || code === 'reauthentication_needed') {
         throw new Error('For security, please enter your current password or sign out and back in before updating your password.');
       }
-      throw new Error(formatFirebaseAuthError(err));
+      throw new Error(formatFirebaseAuthError(err, 'password'));
     }
   };
 
@@ -5993,7 +6063,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else if (queue.length === 0) {
       setQueue(tracks.length > 0 ? tracks : [normalized]);
     }
-    setPlayerMode('mini');
+    setPlayerMode('expanded');
     setPlaybackError(null);
 
     const songCandidates = buildAudioCandidates(normalized);
@@ -12822,6 +12892,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSettingsUpdatedAtMsRef.current = nowMs;
         lastRemoteSupabaseTsRef.current = Date.now();
         setAdminSettings(nextSettings);
+        try {
+          window.dispatchEvent(
+            new CustomEvent('zedvevo:realtime-sync', {
+              detail: { table: 'app_settings', eventType: 'UPDATE', id: 'admin_settings', record: nextSettings },
+            })
+          );
+          window.dispatchEvent(
+            new CustomEvent('zedvevo:seo-sync', { detail: { id: 'admin_settings', record: nextSettings } })
+          );
+          if (typeof BroadcastChannel !== 'undefined') {
+            const ch = new window.BroadcastChannel('zedvevo_live_sync');
+            ch.postMessage({ kind: 'admin_settings', id: 'admin_settings', updatedAt: nowIso });
+            ch.close();
+          }
+        } catch {
+          // Ignore BroadcastChannel unavailability
+        }
         logAdminAction('Saved Platform Branding & System Operations', 'app_settings', 'admin_settings');
         await recordActivityLog({
           actionType: 'admin_settings_updated',
@@ -15145,6 +15232,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         default:
           break;
       }
+
+      try {
+        window.dispatchEvent(
+          new CustomEvent('zedvevo:realtime-sync', {
+            detail: { table, eventType, id, record },
+          })
+        );
+        if (
+          table === 'app_settings' &&
+          (id === 'seo_center_live' || id === 'admin_settings' || id.startsWith('seo_center_'))
+        ) {
+          window.dispatchEvent(
+            new CustomEvent('zedvevo:seo-sync', {
+              detail: { id, record },
+            })
+          );
+        }
+      } catch {
+        // Ignore custom event errors
+      }
     };
 
     // Channel 1: Direct Supabase Realtime (postgres_changes across all 17 tables)
@@ -15238,7 +15345,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       if ('BroadcastChannel' in window) {
         broadcastCh = new window.BroadcastChannel('zedvevo_live_sync');
-        broadcastCh.onmessage = () => reconcileAllFromServer(false);
+        broadcastCh.onmessage = (ev: MessageEvent) => {
+          reconcileAllFromServer(false);
+          try {
+            const kind = (ev?.data as { kind?: string } | null)?.kind || 'broadcast';
+            window.dispatchEvent(
+              new CustomEvent('zedvevo:realtime-sync', {
+                detail: { table: 'app_settings', eventType: 'UPDATE', id: kind, record: ev?.data || null },
+              })
+            );
+            if (kind === 'seo' || kind === 'admin_settings') {
+              window.dispatchEvent(
+                new CustomEvent('zedvevo:seo-sync', { detail: { id: kind, record: ev?.data || null } })
+              );
+            }
+          } catch {
+            // Ignore broadcast dispatch error
+          }
+        };
       }
     } catch {
       // Ignore unsupported BroadcastChannel
@@ -15671,6 +15795,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         signInWithEmail,
         signUpWithEmail,
         sendPasswordReset,
+        resetPasswordFromRecovery,
         setOrUpdateAccountPassword,
         signOutUser,
         updateMyAccountRole,

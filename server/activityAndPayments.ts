@@ -288,36 +288,77 @@ export async function getAllServerAuditLogs(
 
 export async function saveContributionTx(tx: ContributionTransaction, sbToken?: string): Promise<void> {
   await hydrateContributions();
-  contributions[tx.paymentReference] = tx;
+  const nowIso = new Date().toISOString();
+  const nextTx: ContributionTransaction = { ...tx, updatedAt: tx.updatedAt || nowIso };
+  contributions[nextTx.paymentReference] = nextTx;
   const entries = Object.entries(contributions).slice(-MAX_CONTRIBUTIONS);
   contributions = Object.fromEntries(entries);
-  await upsertAppSetting(SUPABASE_CONTRIBUTIONS_KEY, { transactions: contributions }).catch(() => {});
+  await upsertAppSetting(SUPABASE_CONTRIBUTIONS_KEY, { transactions: contributions }, sbToken).catch(() => {});
+
+  const writeCtx = resolveWriteClient(sbToken);
+  if (writeCtx) {
+    try {
+      const { error } = await writeCtx.client.from('contribution_transactions').upsert(
+        [
+          {
+            payment_reference: nextTx.paymentReference,
+            user_id: nextTx.userId || null,
+            supporter_name: nextTx.supporterName || 'Supporter',
+            supporter_email: nextTx.supporterEmail || null,
+            message: nextTx.message || null,
+            country_code: nextTx.countryCode || 'ZM',
+            country_name: nextTx.countryName || 'Zambia',
+            currency: nextTx.currency || 'ZMW',
+            local_amount: Number(nextTx.localAmount || 0),
+            amount_zmw: Number(nextTx.amountZmw || 0),
+            payment_method: nextTx.method || 'Mobile Money',
+            phone_number: nextTx.phoneNumber || null,
+            status: nextTx.status,
+            provider_transaction_id: nextTx.providerTransactionId || null,
+            failure_reason: nextTx.failureReason || null,
+            status_message: nextTx.statusMessage || null,
+            verified_at: nextTx.verifiedAt || null,
+            created_at: nextTx.createdAt || nowIso,
+            updated_at: nowIso,
+            payload: nextTx,
+          },
+        ],
+        { onConflict: 'payment_reference' }
+      );
+      if (error && error.code !== 'PGRST205' && error.code !== '42P01') {
+        console.warn('[contribution-tx] contribution_transactions upsert warning:', error.message);
+      }
+    } catch {
+      // Non-fatal fallback to app_settings
+    }
+  }
+
   const rowRes = await upsertLipilaTransactionRowInSupabase(
     {
-      id: tx.paymentReference,
-      paymentReference: tx.paymentReference,
-      providerTransactionId: tx.providerTransactionId,
-      userId: tx.userId || '',
-      userEmail: tx.supporterEmail || '',
+      id: nextTx.paymentReference,
+      paymentReference: nextTx.paymentReference,
+      providerTransactionId: nextTx.providerTransactionId,
+      userId: nextTx.userId || '',
+      userEmail: nextTx.supporterEmail || '',
       uploadId: 'contribution',
       uploadType: 'contribution',
-      title: `Contribution · ${tx.supporterName || 'Supporter'}`,
-      amount: tx.amountZmw || tx.localAmount || 0,
-      currency: tx.currency || 'ZMW',
-      paymentMethod: tx.method || 'Mobile Money',
-      phoneNumber: tx.phoneNumber || '',
-      status: tx.status,
+      title: `Contribution · ${nextTx.supporterName || 'Supporter'}`,
+      amount: nextTx.amountZmw || nextTx.localAmount || 0,
+      currency: nextTx.currency || 'ZMW',
+      paymentMethod: nextTx.method || 'Mobile Money',
+      phoneNumber: nextTx.phoneNumber || '',
+      status: nextTx.status,
       workflowStatus:
-        tx.status === 'paid'
+        nextTx.status === 'paid'
           ? 'UPLOAD_COMPLETED'
-          : tx.status === 'pending'
+          : nextTx.status === 'pending'
             ? 'PENDING_PAYMENT'
             : 'PAYMENT_FAILED',
-      failureReason: tx.failureReason,
-      statusMessage: tx.statusMessage,
-      verifiedAt: tx.verifiedAt,
-      createdAt: tx.createdAt,
-      updatedAt: tx.updatedAt || new Date().toISOString(),
+      failureReason: nextTx.failureReason,
+      statusMessage: nextTx.statusMessage,
+      verifiedAt: nextTx.verifiedAt,
+      createdAt: nextTx.createdAt,
+      updatedAt: nowIso,
     },
     sbToken ? { userAccessToken: sbToken } : undefined
   ).catch((err) => ({ ok: false, error: String(err) }));

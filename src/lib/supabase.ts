@@ -331,8 +331,68 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
     );
   }
 
+  const isRecoverCall = urlStr.includes('/auth/v1/recover');
+
+  const formatGatewayErrorMessage = (status: number): string => {
+    if (isRecoverCall) {
+      return `The email server timed out or could not be reached (HTTP ${status}) while sending your password reset email. Check your SMTP host, port (587 TLS / 465 SSL), username, password (or App Password), and Sender Email in Supabase Dashboard → Authentication → SMTP Settings.`;
+    }
+    return `Supabase Auth is temporarily unavailable (HTTP ${status}). Please try again in a moment.`;
+  };
+
   try {
-    return await fetch(input, init);
+    const res = await fetch(input, init);
+    if (!res.ok) {
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        if (isRefreshCall) {
+          supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
+          preserveSessionAfterTransientError(readStoredSupabaseSession());
+        }
+        const message = formatGatewayErrorMessage(res.status);
+        // Return 500 (not in GoTrue NETWORK_ERROR_CODES [502,503,504]) so supabase-js parses msg instead of JSON.stringify(Response) -> "{}"
+        return new Response(
+          JSON.stringify({
+            error: `upstream_${res.status}`,
+            error_code: `upstream_${res.status}`,
+            error_description: message,
+            msg: message,
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Guard against non-JSON or empty "{}" error bodies that cause supabase-js to display "{}"
+      const clone = res.clone();
+      const rawText = (await clone.text().catch(() => '')).trim();
+      let hasUsefulField = false;
+      if (rawText && rawText !== '{}') {
+        try {
+          const parsed = JSON.parse(rawText) as Record<string, unknown> | null;
+          hasUsefulField = Boolean(
+            parsed &&
+              typeof parsed === 'object' &&
+              (parsed.msg || parsed.message || parsed.error_description || parsed.error)
+          );
+        } catch {
+          hasUsefulField = false;
+        }
+      }
+      if (!hasUsefulField) {
+        const message = isRecoverCall
+          ? `Password reset request failed (HTTP ${res.status}). Check Supabase Dashboard → Authentication → Logs and verify your custom SMTP settings.`
+          : `Authentication request failed (HTTP ${res.status}). Please try again.`;
+        return new Response(
+          JSON.stringify({
+            error: `auth_http_${res.status}`,
+            error_code: `auth_http_${res.status}`,
+            error_description: message,
+            msg: message,
+          }),
+          { status: res.status >= 400 && res.status < 600 ? res.status : 500, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+    return res;
   } catch {
     if (isRefreshCall) {
       supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
@@ -471,10 +531,33 @@ function formatSupabaseAuthError(raw?: string): string {
   if (lower.includes('user already registered') || lower.includes('already been registered')) {
     return 'This email already exists in Supabase Auth. Use Sign In, Reset Password, or Set Up / Sync Password.';
   }
+  if (lower.includes('email rate limit') || lower.includes('rate limit exceeded')) {
+    return 'Password reset email limit reached. Please wait a while before trying again (Supabase limits hourly emails unless custom SMTP is configured).';
+  }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts. Please wait a minute and try again.';
   }
-  return msg || 'Unable to connect to Supabase Auth.';
+  if (
+    !msg ||
+    msg === '{}' ||
+    lower === 'null' ||
+    lower.includes('error sending recovery email') ||
+    lower.includes('smtp') ||
+    lower.includes('gateway timeout') ||
+    lower.includes('bad gateway') ||
+    lower.includes('service unavailable')
+  ) {
+    if (msg === '{}' || lower.includes('gateway timeout') || lower.includes('bad gateway') || lower.includes('service unavailable')) {
+      return 'The email server timed out or returned an empty error while connecting. Check your SMTP host, port (587 TLS / 465 SSL), username, password (or App Password), and Sender Email in Supabase Dashboard → Authentication → SMTP Settings.';
+    }
+    if (lower.includes('error sending recovery email') || lower.includes('smtp')) {
+      return 'Could not send the password reset email right now. Please check email / SMTP settings in Supabase Dashboard → Authentication.';
+    }
+  }
+  if (lower.includes('redirect') && (lower.includes('not allowed') || lower.includes('invalid') || lower.includes('uri'))) {
+    return 'This app URL is not yet allowed in Supabase Auth redirect settings. Add this domain under Supabase Dashboard → Authentication → URL Configuration.';
+  }
+  return msg && msg !== '{}' ? msg : 'Unable to connect to Supabase Auth.';
 }
 
 export async function supabaseDirectSignIn(
@@ -532,7 +615,14 @@ export async function supabaseDirectResetPassword(
   if (!cleanEmail || !cleanEmail.includes('@')) {
     return { ok: false, error: 'Enter a valid email address.' };
   }
-  const { error } = await client.auth.resetPasswordForEmail(cleanEmail);
+  const redirectTo =
+    typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)
+      ? `${window.location.origin}/`
+      : undefined;
+  const { error } = await client.auth.resetPasswordForEmail(
+    cleanEmail,
+    redirectTo ? { redirectTo } : undefined
+  );
   if (error) {
     return { ok: false, error: formatSupabaseAuthError(error.message) };
   }

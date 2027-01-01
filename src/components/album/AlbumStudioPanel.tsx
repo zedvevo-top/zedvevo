@@ -289,15 +289,15 @@ export const AlbumStudioPanel: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Pricing Banner */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1D4E9E] text-white p-6 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+      <div className="rounded-3xl zed-discover-gradient border border-white/15 text-white p-6 flex flex-wrap items-center justify-between gap-4 shadow-lg">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-widest text-[#93C5FD] flex items-center gap-1.5">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-[#C8F900] flex items-center gap-1.5">
             <Disc3 className="w-3.5 h-3.5" /> Full Album &amp; EP Release Studio
           </p>
-          <h3 className="font-display text-2xl font-extrabold mt-1">
+          <h3 className="font-display text-2xl font-extrabold mt-1 text-white">
             {editingAlbumId ? 'Edit Album' : 'Upload Album or EP'}
           </h3>
-          <p className="text-xs text-blue-100/85 mt-1">
+          <p className="text-xs text-zinc-200/90 mt-1">
             {isAdmin
               ? 'Administrator Account — FREE (K0) album publishing enabled automatically.'
               : albumFeeZmw <= 0
@@ -305,22 +305,22 @@ export const AlbumStudioPanel: React.FC = () => {
                 : `One flat fee of K${albumFeeZmw} ZMW per album (NOT per track). Unlimited tracks included, plus public album page & Google SEO.`}
           </p>
         </div>
-        <span className={`px-4 py-2 rounded-2xl text-sm font-extrabold ${isAdmin || albumFeeZmw <= 0 ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-white/15 text-white border border-white/25'}`}>
+        <span className={`px-4 py-2 rounded-full text-sm font-extrabold ${isAdmin || albumFeeZmw <= 0 ? 'bg-[#C8F900] text-[#05050A]' : 'bg-[#05050A]/45 text-white border border-white/25'}`}>
           {isAdmin ? 'FREE (K0 Admin)' : albumFeeZmw <= 0 ? 'FREE (K0)' : `K${albumFeeZmw} ONCE`}
         </span>
       </div>
 
       {phase === 'polling' && (
         <div className="ios-card p-6 text-center space-y-3">
-          <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
-          <h4 className="font-bold text-base text-[#071B3A]">Waiting for K{albumFeeZmw} Lipila Confirmation</h4>
-          <p className="text-xs text-[#5A6B82]">{statusMsg}</p>
+          <RefreshCw className="w-8 h-8 text-[#C8F900] animate-spin mx-auto" />
+          <h4 className="font-bold text-base text-white">Waiting for K{albumFeeZmw} Lipila Confirmation</h4>
+          <p className="text-xs text-zinc-400">{statusMsg}</p>
           {checkoutUrl && (
             <a
               href={checkoutUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#236BCE] text-white text-xs font-bold"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold"
             >
               <CreditCard className="w-4 h-4" /> Complete Card Checkout <ExternalLink className="w-3.5 h-3.5" />
             </a>
@@ -338,7 +338,7 @@ export const AlbumStudioPanel: React.FC = () => {
                   setStatusMsg(res.failureReason || res.message || `Status: ${res.status}`);
                 }
               }}
-              className="px-4 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+              className="px-4 py-2 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-bold"
             >
               Verify Payment Now
             </button>
@@ -348,20 +348,20 @@ export const AlbumStudioPanel: React.FC = () => {
 
       {phase === 'published' && (
         <div className="ios-card p-6 text-center space-y-3">
-          <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-          <h4 className="font-extrabold text-lg text-[#071B3A]">{statusMsg}</h4>
-          <button type="button" onClick={resetForm} className="px-5 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold">
+          <CheckCircle2 className="w-10 h-10 text-[#C8F900] mx-auto" />
+          <h4 className="font-extrabold text-lg text-white">{statusMsg}</h4>
+          <button type="button" onClick={resetForm} className="px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold">
             Upload Another Album
           </button>
         </div>
       )}
 
       {phase === 'failed' && (
-        <div className="ios-card p-5 space-y-3 border border-rose-200 bg-rose-50">
-          <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
+        <div className="ios-card p-5 space-y-3 border border-rose-400/35 bg-rose-500/15">
+          <div className="flex items-center gap-2 text-rose-200 font-bold text-sm">
             <XCircle className="w-5 h-5" /> {statusMsg || 'Album submission failed.'}
           </div>
-          <button type="button" onClick={() => setPhase('form')} className="px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold">
+          <button type="button" onClick={() => setPhase('form')} className="px-4 py-2 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold">
             Back to Form
           </button>
         </div>
@@ -371,14 +371,14 @@ export const AlbumStudioPanel: React.FC = () => {
         <form onSubmit={handleSubmit} className="ios-card p-6 space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Cover Artwork */}
-            <label className="aspect-square rounded-2xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFD] hover:border-[#236BCE] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative">
+            <label className="aspect-square rounded-2xl border-2 border-dashed border-white/15 bg-[#151520] hover:border-[#C8F900] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative transition-colors">
               {coverUrl ? (
                 <img src={coverUrl} alt="Album cover" className="w-full h-full object-cover" />
               ) : (
-                <div className="text-center p-4 space-y-1.5 text-[#5A6B82]">
-                  <ImagePlus className="w-8 h-8 mx-auto text-[#236BCE]" />
-                  <p className="text-xs font-bold text-[#071B3A]">{coverUploading ? 'Uploading...' : 'Upload Album Cover'}</p>
-                  <p className="text-[10px]">JPG, PNG or WebP (1000×1000+)</p>
+                <div className="text-center p-4 space-y-1.5 text-zinc-400">
+                  <ImagePlus className="w-8 h-8 mx-auto text-[#C8F900]" />
+                  <p className="text-xs font-bold text-white">{coverUploading ? 'Uploading...' : 'Upload Album Cover'}</p>
+                  <p className="text-[10px] text-zinc-400">JPG, PNG or WebP (1000×1000+)</p>
                 </div>
               )}
               <input
@@ -394,48 +394,48 @@ export const AlbumStudioPanel: React.FC = () => {
 
             <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album Title *</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Album Title *</label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g. Lusaka Nights"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm"
+                  className="w-full bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Type</label>
-                <select value={albumType} onChange={(e) => setAlbumType(e.target.value as AlbumReleaseType)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold">
-                  <option value="Full Album">Full Album</option>
-                  <option value="EP">EP</option>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Release Type</label>
+                <select value={albumType} onChange={(e) => setAlbumType(e.target.value as AlbumReleaseType)} className="w-full bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2.5 text-xs font-bold focus:outline-none focus:border-[#C8F900]">
+                  <option value="Full Album" className="bg-[#151520] text-white">Full Album</option>
+                  <option value="EP" className="bg-[#151520] text-white">EP</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
-                <select value={genre} onChange={(e) => setGenre(e.target.value)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold">
-                  {GENRES.map((g) => <option key={g} value={g}>{g}</option>)}
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Genre</label>
+                <select value={genre} onChange={(e) => setGenre(e.target.value)} className="w-full bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2.5 text-xs font-bold focus:outline-none focus:border-[#C8F900]">
+                  {GENRES.map((g) => <option key={g} value={g} className="bg-[#151520] text-white">{g}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
-                <input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs" />
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Release Date</label>
+                <input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} className="w-full bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2.5 text-xs focus:outline-none focus:border-[#C8F900]" />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist (Auto-linked)</label>
-                <input type="text" disabled value={currentProfile?.displayName || 'Your Artist Profile'} className="w-full bg-[#EDF3FC] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold text-[#071B3A]" />
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Artist (Auto-linked)</label>
+                <input type="text" disabled value={currentProfile?.displayName || 'Your Artist Profile'} className="w-full bg-[#0B0B12] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-bold text-zinc-300" />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists</label>
-                <input type="text" value={featuredArtists} onChange={(e) => setFeaturedArtists(e.target.value)} placeholder="e.g. Yo Maps, Chef 187" className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Featured Artists</label>
+                <input type="text" value={featuredArtists} onChange={(e) => setFeaturedArtists(e.target.value)} placeholder="e.g. Yo Maps, Chef 187" className="w-full bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#C8F900]" />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer Credits</label>
-                <input type="text" value={producerCredits} onChange={(e) => setProducerCredits(e.target.value)} placeholder="e.g. DJ Mzenga Man" className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Producer Credits</label>
+                <input type="text" value={producerCredits} onChange={(e) => setProducerCredits(e.target.value)} placeholder="e.g. DJ Mzenga Man" className="w-full bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#C8F900]" />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album Description</label>
-                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Describe the story behind your release (also powers Google SEO)..." className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs resize-none" />
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Album Description</label>
+                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Describe the story behind your release (also powers Google SEO)..." className="w-full bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3.5 py-2 text-xs resize-none focus:outline-none focus:border-[#C8F900]" />
               </div>
             </div>
           </div>
@@ -443,8 +443,8 @@ export const AlbumStudioPanel: React.FC = () => {
           {/* Multi-Track Builder */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <Music2 className="w-4 h-4 text-[#236BCE]" /> Album Tracklist ({tracks.length} Track{tracks.length === 1 ? '' : 's'})
+              <h4 className="font-display text-sm font-extrabold text-white flex items-center gap-1.5">
+                <Music2 className="w-4 h-4 text-[#C8F900]" /> Album Tracklist ({tracks.length} Track{tracks.length === 1 ? '' : 's'})
               </h4>
               <button
                 type="button"
@@ -454,23 +454,23 @@ export const AlbumStudioPanel: React.FC = () => {
                     { id: `tmp_${Date.now()}_${prev.length + 1}`, trackNumber: prev.length + 1, title: '', audioUrl: '', duration: '0:00', durationSec: 0, featuredArtists: '', producerCredits: '' },
                   ])
                 }
-                className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1"
+                className="px-3.5 py-1.5 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Track
+                <Plus className="w-3.5 h-3.5 text-[#C8F900]" /> Add Track
               </button>
             </div>
             {tracks.map((tr, idx) => (
-              <div key={tr.id} className="rounded-2xl border border-[#DCE6F2] bg-[#F8FAFD] p-3.5 space-y-2.5">
+              <div key={tr.id} className="rounded-2xl border border-white/10 bg-[#151520] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-[#071B3A] text-white text-xs font-extrabold flex items-center justify-center shrink-0">{idx + 1}</span>
+                  <span className="w-7 h-7 rounded-lg bg-[#C8F900] text-[#05050A] text-xs font-extrabold flex items-center justify-center shrink-0">{idx + 1}</span>
                   <input
                     type="text"
                     value={tr.title}
                     onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))}
                     placeholder={`Track ${idx + 1} title`}
-                    className="flex-1 min-w-[160px] bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-semibold"
+                    className="flex-1 min-w-[160px] bg-[#0B0B12] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-[#C8F900]"
                   />
-                  <label className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${tr.audioUrl ? 'bg-emerald-100 text-emerald-800' : 'bg-[#236BCE] text-white'}`}>
+                  <label className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${tr.audioUrl ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200' : 'bg-[#C8F900] text-[#05050A] font-extrabold'}`}>
                     <Upload className="w-3.5 h-3.5" />
                     {uploadingTrackIdx === idx ? 'Uploading...' : tr.audioUrl ? `Audio Ready (${tr.duration || 'OK'})` : 'Upload Audio'}
                     <input
@@ -483,13 +483,13 @@ export const AlbumStudioPanel: React.FC = () => {
                       }}
                     />
                   </label>
-                  <button type="button" onClick={() => moveTrack(idx, -1)} className="p-1.5 rounded-lg bg-white border border-[#DCE6F2]" title="Move up"><ArrowUp className="w-3.5 h-3.5" /></button>
-                  <button type="button" onClick={() => moveTrack(idx, 1)} className="p-1.5 rounded-lg bg-white border border-[#DCE6F2]" title="Move down"><ArrowDown className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => moveTrack(idx, -1)} className="p-1.5 rounded-lg bg-[#0B0B12] border border-white/15 text-zinc-200 hover:text-white" title="Move up"><ArrowUp className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => moveTrack(idx, 1)} className="p-1.5 rounded-lg bg-[#0B0B12] border border-white/15 text-zinc-200 hover:text-white" title="Move down"><ArrowDown className="w-3.5 h-3.5" /></button>
                   {tracks.length > 1 && (
                     <button
                       type="button"
                       onClick={() => setTracks((prev) => prev.filter((_, i) => i !== idx).map((x, i) => ({ ...x, trackNumber: i + 1 })))}
-                      className="p-1.5 rounded-lg bg-rose-50 text-rose-700"
+                      className="p-1.5 rounded-lg bg-rose-500/15 border border-rose-400/30 text-rose-200 hover:bg-rose-500/25"
                       title="Remove track"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -502,14 +502,14 @@ export const AlbumStudioPanel: React.FC = () => {
                     value={tr.featuredArtists || ''}
                     onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, featuredArtists: e.target.value } : x)))}
                     placeholder="Featured artists (optional)"
-                    className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-[11px]"
+                    className="bg-[#0B0B12] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-1.5 text-[11px] focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="text"
                     value={tr.producerCredits || ''}
                     onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, producerCredits: e.target.value } : x)))}
                     placeholder="Producer credit (optional)"
-                    className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-[11px]"
+                    className="bg-[#0B0B12] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-1.5 text-[11px] focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
@@ -518,39 +518,39 @@ export const AlbumStudioPanel: React.FC = () => {
 
           {/* Payment Box (Artists Only when fee > 0) */}
           {!isAdmin && !editingAlbumId && albumFeeZmw > 0 && (
-            <div className="rounded-2xl border border-[#236BCE]/30 bg-[#EDF3FC] p-4 space-y-3">
+            <div className="rounded-2xl border border-[#D946EF]/35 bg-[#D946EF]/10 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> One-Time Album Upload Fee: K{albumFeeZmw} ZMW
+                <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#C8F900]" /> One-Time Album Upload Fee: K{albumFeeZmw} ZMW
                 </p>
-                <span className="text-[11px] font-semibold text-[#5A6B82]">Charged once per album — NOT per track</span>
+                <span className="text-[11px] font-semibold text-zinc-300">Charged once per album — NOT per track</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => setPayMode('mobile_money')} className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'mobile_money' ? 'bg-[#071B3A] text-white border-[#071B3A]' : 'bg-white text-[#142238] border-[#DCE6F2]'}`}>
+                <button type="button" onClick={() => setPayMode('mobile_money')} className={`px-3.5 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'mobile_money' ? 'bg-[#C8F900] text-[#05050A] border-[#C8F900] font-extrabold' : 'bg-[#151520] text-zinc-300 border-white/15'}`}>
                   <Smartphone className="w-3.5 h-3.5" /> Mobile Money
                 </button>
-                <button type="button" onClick={() => setPayMode('card')} className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'card' ? 'bg-[#071B3A] text-white border-[#071B3A]' : 'bg-white text-[#142238] border-[#DCE6F2]'}`}>
+                <button type="button" onClick={() => setPayMode('card')} className={`px-3.5 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'card' ? 'bg-[#C8F900] text-[#05050A] border-[#C8F900] font-extrabold' : 'bg-[#151520] text-zinc-300 border-white/15'}`}>
                   <CreditCard className="w-3.5 h-3.5" /> Visa / Mastercard
                 </button>
               </div>
               {payMode === 'mobile_money' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select value={network} onChange={(e) => setNetwork(e.target.value as MobileMoneyNetwork)} className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold">
-                    {NETWORKS.map((n) => <option key={n} value={n}>{n}</option>)}
+                  <select value={network} onChange={(e) => setNetwork(e.target.value as MobileMoneyNetwork)} className="bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-[#C8F900]">
+                    {NETWORKS.map((n) => <option key={n} value={n} className="bg-[#151520] text-white">{n}</option>)}
                   </select>
-                  <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Mobile Money number (e.g. 0971234567)" className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+                  <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Mobile Money number (e.g. 0971234567)" className="bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#C8F900]" />
                 </div>
               )}
             </div>
           )}
 
-          {statusMsg && <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{statusMsg}</p>}
+          {statusMsg && <p className="text-xs font-semibold text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2">{statusMsg}</p>}
 
           <div className="flex flex-wrap gap-2">
             <button
               type="submit"
               disabled={phase === 'submitting' || coverUploading || uploadingTrackIdx !== null}
-              className="flex-1 bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-3 px-6 rounded-2xl text-sm disabled:opacity-60"
+              className="flex-1 bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold py-3 px-6 rounded-full text-sm disabled:opacity-60 transition-colors"
             >
               {phase === 'submitting'
                 ? 'Processing...'
@@ -563,7 +563,7 @@ export const AlbumStudioPanel: React.FC = () => {
                       : `Pay K${albumFeeZmw} & Publish Album`}
             </button>
             {editingAlbumId && (
-              <button type="button" onClick={resetForm} className="px-4 py-3 rounded-2xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold">
+              <button type="button" onClick={resetForm} className="px-4 py-3 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-xs font-bold">
                 Cancel Edit
               </button>
             )}
@@ -574,15 +574,15 @@ export const AlbumStudioPanel: React.FC = () => {
       {/* Existing Albums List */}
       {myAlbums.length > 0 && (
         <div className="ios-card p-6 space-y-3">
-          <h4 className="font-display text-sm font-extrabold text-[#071B3A]">My Published Albums ({myAlbums.length})</h4>
+          <h4 className="font-display text-sm font-extrabold text-white">My Published Albums ({myAlbums.length})</h4>
           <div className="space-y-2">
             {myAlbums.map((alb) => (
-              <div key={String(alb.id)} className="rounded-xl border border-[#DCE6F2] bg-[#F8FAFD] p-3 flex flex-wrap items-center justify-between gap-3">
+              <div key={String(alb.id)} className="rounded-xl border border-white/10 bg-[#151520] p-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  {alb.coverUrl ? <img src={String(alb.coverUrl)} alt={String(alb.title)} className="w-12 h-12 rounded-xl object-cover shrink-0" /> : null}
+                  {alb.coverUrl ? <img src={String(alb.coverUrl)} alt={String(alb.title)} className="w-12 h-12 rounded-xl object-cover shrink-0 border border-white/10" /> : null}
                   <div className="min-w-0">
-                    <p className="font-bold text-xs text-[#071B3A] truncate">{String(alb.title || 'Album')} <span className="text-[#236BCE]">({String(alb.albumType || 'Full Album')})</span></p>
-                    <p className="text-[11px] text-[#5A6B82]">{Array.isArray(alb.tracks) ? alb.tracks.length : Array.isArray(alb.trackIds) ? alb.trackIds.length : 0} tracks · {String(alb.releaseDate || '')}</p>
+                    <p className="font-bold text-xs text-white truncate">{String(alb.title || 'Album')} <span className="text-[#C8F900]">({String(alb.albumType || 'Full Album')})</span></p>
+                    <p className="text-[11px] text-zinc-400">{Array.isArray(alb.tracks) ? alb.tracks.length : Array.isArray(alb.trackIds) ? alb.trackIds.length : 0} tracks · {String(alb.releaseDate || '')}</p>
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -603,13 +603,13 @@ export const AlbumStudioPanel: React.FC = () => {
                       }
                       setPhase('form');
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                    className="px-3.5 py-1.5 rounded-full bg-[#0B0B12] border border-white/15 text-zinc-200 hover:text-white text-xs font-bold"
                   >
                     Edit
                   </button>
                   <a
                     href={`/album/${encodeURIComponent(String(alb.slug || alb.id))}`}
-                    className="px-3 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                    className="px-3.5 py-1.5 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1"
                   >
                     View <ExternalLink className="w-3 h-3" />
                   </a>

@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { savePostUploadShareCard, triggerPostSaveRefresh } from '../../utils/refreshHelper';
+import { formatReleasedAgo } from '../../utils/relativeTime';
 import {
   uploadDeviceFile,
   readMediaDuration,
@@ -628,25 +629,25 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">
         <div className="ios-card p-8 space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#EDF3FC] text-[#236BCE] flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-2xl bg-[#C8F900]/15 border border-[#C8F900]/30 text-[#C8F900] flex items-center justify-center mx-auto">
             <Crown className="w-8 h-8" />
           </div>
-          <h2 className="font-display text-2xl font-extrabold text-[#071B3A]">Artist &amp; Creator Studio</h2>
-          <p className="text-sm text-[#5A6B82]">
+          <h2 className="font-display text-2xl font-extrabold text-white">Artist &amp; Creator Studio</h2>
+          <p className="text-sm text-zinc-400">
             Sign in or register an Artist account to upload songs ({getEffectiveUploadFee(adminSettings, 'song') <= 0 ? 'Free' : `K${getEffectiveUploadFee(adminSettings, 'song')}`}), upload music videos ({getEffectiveUploadFee(adminSettings, 'video') <= 0 ? 'Free' : `K${getEffectiveUploadFee(adminSettings, 'video')}`}), manage albums, and grow your followers.
           </p>
           <div className="flex flex-wrap gap-2.5 justify-center pt-1">
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
+              className="zed-btn-gold font-extrabold px-6 py-3 rounded-full text-xs inline-flex items-center gap-2 shadow-md transition-colors"
             >
               <LogIn className="w-4 h-4" /> Sign In
             </button>
             <button
               type="button"
               onClick={() => openAuthModal('register')}
-              className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
+              className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold px-6 py-3 rounded-full text-xs inline-flex items-center gap-2 transition-colors"
             >
               <UserPlus className="w-4 h-4" /> Register as Artist
             </button>
@@ -660,10 +661,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
         <div className="ios-card p-8 space-y-3">
-          <RefreshCw className="w-8 h-8 text-[#236BCE] mx-auto animate-spin" />
-          <h2 className="font-display text-lg font-extrabold text-[#071B3A]">Loading Studio...</h2>
-          <p className="text-xs text-[#5A6B82]">
-            Preparing your Artist &amp; Creator Studio for <strong>{firebaseUser.email}</strong>.
+          <RefreshCw className="w-8 h-8 text-[#C8F900] mx-auto animate-spin" />
+          <h2 className="font-display text-lg font-extrabold text-white">Loading Studio...</h2>
+          <p className="text-xs text-zinc-400">
+            Preparing your Artist &amp; Creator Studio for <strong className="text-white">{firebaseUser.email}</strong>.
           </p>
         </div>
       </div>
@@ -1901,13 +1902,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               key={s.n}
               className={`rounded-xl px-3 py-2 border text-[11px] font-bold flex items-center gap-1.5 ${
                 done
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                   : current
-                    ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                    : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                    ? 'bg-[#C8F900]/15 border-[#C8F900]/40 text-[#C8F900]'
+                    : 'bg-[#151520] border-white/10 text-zinc-400'
               }`}
             >
-              <span className="w-4 h-4 rounded-full bg-white border border-current flex items-center justify-center text-[10px] shrink-0">
+              <span className="w-4 h-4 rounded-full bg-[#0B0B12] border border-current flex items-center justify-center text-[10px] shrink-0">
                 {done ? '✓' : s.n}
               </span>
               <span className="truncate">{s.label}</span>
@@ -1990,8 +1991,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
-      {/* Navy Studio Banner */}
-      <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 md:p-8 text-white flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
+      {/* Obsidian Studio Banner */}
+      <div className="zed-discover-gradient border border-white/15 rounded-3xl p-6 md:p-8 text-white flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-2xl relative overflow-hidden">
         <div className="flex items-center gap-4">
           {currentProfile.avatarUrl ? (
             <SmartImage
@@ -2000,15 +2001,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               priority
               fallbackType="avatar"
               fallbackLabel={currentProfile.displayName}
-              className="w-16 h-16 md:w-20 md:h-20 rounded-2xl object-cover ring-2 ring-[#236BCE]"
+              className="w-16 h-16 md:w-20 md:h-20 rounded-2xl object-cover ring-2 ring-[#C8F900]"
             />
           ) : (
-            <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-[#236BCE] text-white font-extrabold text-2xl flex items-center justify-center">
+            <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-[#C8F900] text-[#05050A] font-extrabold text-2xl flex items-center justify-center">
               {currentProfile.displayName.charAt(0).toUpperCase()}
             </div>
           )}
           <div>
-            <span className="text-[11px] font-bold text-[#93C5FD]">
+            <span className="text-[11px] font-bold text-[#C8F900]">
               {currentProfile.role === 'label'
                 ? 'Zedvevo Record Label Workspace'
                 : currentProfile.role === 'influencer'
@@ -2018,10 +2019,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     : 'Zedvevo Artist Studio'}
             </span>
             <div className="flex items-center gap-2 mt-0.5">
-              <h2 className="font-display text-xl md:text-2xl font-extrabold">{currentProfile.displayName}</h2>
+              <h2 className="font-display text-xl md:text-2xl font-extrabold text-white">{currentProfile.displayName}</h2>
               {currentProfile.verified && <MetaVerifiedBadge className="w-5 h-5 shrink-0 inline-block" />}
             </div>
-            <p className="text-xs text-blue-100/80 mt-0.5 capitalize">
+            <p className="text-xs text-white/80 mt-0.5 capitalize">
               Role: {currentProfile.role} ·{' '}
               {currentProfile.location ||
                 [currentProfile.city, currentProfile.country].filter(Boolean).join(', ') ||
@@ -2041,10 +2042,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   key={r.id}
                   type="button"
                   onClick={() => void updateMyAccountRole(r.id)}
-                  className={`px-3 py-1 rounded-xl text-[11px] font-bold transition-colors ${
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
                     currentProfile.role === r.id
-                      ? 'bg-[#236BCE] text-white shadow-sm'
-                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                      ? 'bg-[#C8F900] text-[#05050A] font-extrabold shadow-sm'
+                      : 'bg-[#05050A]/40 text-zinc-200 border border-white/15 hover:bg-white/15'
                   }`}
                 >
                   {r.label}
@@ -2058,14 +2059,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           <button
             type="button"
             onClick={() => setStudioTab('upload_music')}
-            className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow-md"
+            className="zed-btn-gold font-extrabold px-4 py-2.5 rounded-full text-xs shadow-md transition-colors"
           >
             {isAdmin ? 'Upload Song · Free (Admin)' : songFeeZmw <= 0 ? 'Upload Song · Free' : `Upload Song · K${songFeeZmw}`}
           </button>
           <button
             type="button"
             onClick={() => setStudioTab('upload_video')}
-            className="bg-white/15 hover:bg-white/25 text-white font-bold px-4 py-2.5 rounded-xl text-xs"
+            className="zed-btn-icon-surface font-bold px-4 py-2.5 rounded-full text-xs transition-colors"
           >
             {isAdmin ? 'Upload Video · Free (Admin)' : videoFeeZmw <= 0 ? 'Upload Video · Free' : `Upload Video · K${videoFeeZmw}`}
           </button>
@@ -2073,9 +2074,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="button"
               onClick={() => navigateAppTab('routenote')}
-              className="bg-gradient-to-r from-[#0F2F60] to-[#236BCE] hover:from-[#163D78] hover:to-[#2D7FF9] border border-[#6BA8FF]/45 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 shadow-md"
+              className="bg-[#05050A]/55 hover:bg-[#05050A]/75 border border-[#A855F7]/50 text-white font-bold px-4 py-2.5 rounded-full text-xs inline-flex items-center gap-1.5 shadow-md transition-colors"
             >
-              <Disc3 className="w-3.5 h-3.5 text-[#93C5FD]" /> Music Distribution
+              <Disc3 className="w-3.5 h-3.5 text-[#FACC15]" /> Music Distribution
             </button>
           )}
         </div>
@@ -2090,10 +2091,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               key={tab.id}
               type="button"
               onClick={() => setStudioTab(tab.id)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-2 transition-colors ${
+              className={`px-4 py-2.5 rounded-full text-xs font-bold whitespace-nowrap flex items-center gap-2 transition-colors ${
                 studioTab === tab.id
-                  ? 'bg-[#071B3A] text-white shadow-sm'
-                  : 'bg-white text-[#142238] border border-[#DCE6F2] hover:bg-[#F5F7FA]'
+                  ? 'zed-btn-icon'
+                  : 'bg-[#151520] text-zinc-300 border border-white/10 hover:bg-white/10 hover:text-white'
               }`}
             >
               <Icon className="w-4 h-4" /> {tab.label}
@@ -2107,32 +2108,32 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Songs</span>
-              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{myTracks.length}</h3>
+              <span className="text-xs text-zinc-400 font-semibold">Songs</span>
+              <h3 className="text-2xl font-extrabold text-white mt-1 tabular-nums">{myTracks.length}</h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Jingle Branded</span>
-              <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">{brandedCount}</h3>
+              <span className="text-xs text-zinc-400 font-semibold">Jingle Branded</span>
+              <h3 className="text-2xl font-extrabold text-[#C8F900] mt-1 tabular-nums">{brandedCount}</h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Videos</span>
-              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{myVideos.length}</h3>
+              <span className="text-xs text-zinc-400 font-semibold">Videos</span>
+              <h3 className="text-2xl font-extrabold text-white mt-1 tabular-nums">{myVideos.length}</h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Plays &amp; Views</span>
-              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Plays &amp; Views</span>
+              <h3 className="text-2xl font-extrabold text-white mt-1 tabular-nums">
                 {formatViewsMetric(totalPlays + totalVideoViews)}
               </h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">MP3 Downloads</span>
-              <h3 className="text-2xl font-extrabold text-[#102D52] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">MP3 Downloads</span>
+              <h3 className="text-2xl font-extrabold text-[#F0ABFC] mt-1 tabular-nums">
                 {formatCompactMetric(totalDownloads)}
               </h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Followers · Likes</span>
-              <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Followers · Likes</span>
+              <h3 className="text-2xl font-extrabold text-[#C8F900] mt-1 tabular-nums">
                 {formatCompactMetric(
                   Array.isArray(currentProfile.followerIds) ? followersList.length : currentProfile.followersCount || followersList.length
                 )}{' '}
@@ -2143,8 +2144,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 min-w-0 flex-1">
-              <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-[#236BCE]" />
+              <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#C8F900]" />
                 {formatFollowersMetric(
                   Array.isArray(currentProfile.followerIds) ? followersList.length : currentProfile.followersCount || followersList.length
                 )}
@@ -2154,7 +2155,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   {followersList.slice(0, 8).map((fl) => (
                     <span
                       key={fl.uid}
-                      className="px-2.5 py-1 rounded-lg bg-[#EDF3FC] text-[#071B3A] text-[11px] font-bold"
+                      className="px-2.5 py-1 rounded-full bg-[#151520] border border-white/10 text-zinc-200 text-[11px] font-bold"
                     >
                       {fl.displayName}
                     </span>
@@ -2163,14 +2164,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <button
                       type="button"
                       onClick={() => setStudioTab('followers')}
-                      className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                      className="text-[11px] font-bold text-[#C8F900] hover:underline"
                     >
                       +{followersList.length - 8} more
                     </button>
                   )}
                 </div>
               ) : (
-                <p className="text-[11px] text-[#5A6B82]">
+                <p className="text-[11px] text-zinc-400">
                   {loadingFollowers ? 'Loading follower names...' : 'No followers yet.'}
                 </p>
               )}
@@ -2178,7 +2179,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="button"
               onClick={() => setStudioTab('followers')}
-              className="px-3.5 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold shrink-0"
+              className="px-4 py-2 rounded-full zed-btn-icon text-xs font-extrabold shrink-0 transition-colors"
             >
               View All Followers
             </button>
@@ -2186,24 +2187,24 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-[#236BCE]" /> Track Performance Breakdown
+              <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#C8F900]" /> Track Performance Breakdown
               </h3>
               {myTracks.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">Upload a song to view streaming and download analytics.</p>
+                <p className="text-xs text-zinc-400">Upload a song to view streaming and download analytics.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {myTracks.map((t) => (
                     <div key={t.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">{t.title}</p>
-                        <p className="text-[#5A6B82]">
+                        <p className="font-bold text-white truncate">{t.title}</p>
+                        <p className="text-zinc-400">
                           {t.genre} · {t.jingleApplied ? 'Jingle Branded' : 'Pending Jingle'}
                         </p>
                       </div>
                       <div className="text-right tabular-nums shrink-0">
-                        <p className="font-bold text-[#071B3A]">{formatViewsMetric(t.plays)}</p>
-                        <p className="text-[#5A6B82]">
+                        <p className="font-bold text-white">{formatViewsMetric(t.plays)}</p>
+                        <p className="text-zinc-400">
                           {formatCompactMetric(t.downloads)} dl · {formatLikesMetric(t.likes)}
                         </p>
                       </div>
@@ -2214,28 +2215,28 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> Recent Upload &amp; Mastering Activity
+              <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#C8F900]" /> Recent Upload &amp; Mastering Activity
               </h3>
               {audioProcessingJobs.length === 0 && myProcessingJobs.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No audio or upload processing jobs recorded yet.</p>
+                <p className="text-xs text-zinc-400">No audio or upload processing jobs recorded yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2] max-h-64 overflow-y-auto">
+                <div className="divide-y divide-white/10 max-h-64 overflow-y-auto">
                   {myProcessingJobs.slice(0, 6).map((job) => (
                     <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">
+                        <p className="font-bold text-white truncate">
                           {job.title || job.uploadId} ({job.uploadType})
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">{job.message}</p>
+                        <p className="text-[11px] text-zinc-400 truncate">{job.message}</p>
                       </div>
                       <span
-                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] shrink-0 ${
+                        className={`px-2.5 py-1 rounded-full font-bold text-[11px] shrink-0 ${
                           job.status === 'completed'
-                            ? 'bg-emerald-50 text-emerald-700'
+                            ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
                             : job.status === 'failed'
-                              ? 'bg-red-50 text-red-700'
-                              : 'bg-[#EDF3FC] text-[#236BCE]'
+                              ? 'bg-rose-500/15 border border-rose-400/35 text-rose-200'
+                              : 'bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC]'
                         }`}
                       >
                         {job.status}
@@ -2245,14 +2246,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   {audioProcessingJobs.slice(0, 6).map((job) => (
                     <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">{job.trackTitle}</p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">{job.message}</p>
+                        <p className="font-bold text-white truncate">{job.trackTitle}</p>
+                        <p className="text-[11px] text-zinc-400 truncate">{job.message}</p>
                       </div>
                       <span
-                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] shrink-0 ${
+                        className={`px-2.5 py-1 rounded-full font-bold text-[11px] shrink-0 ${
                           job.status === 'completed'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-amber-50 text-amber-700'
+                            ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
+                            : 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
                         }`}
                       >
                         {job.status === 'completed' ? 'Branded' : 'Pending'}
@@ -2271,14 +2272,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="ios-card p-6 md:p-8 max-w-2xl mx-auto space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Upload Music From Device</h3>
-              <p className="text-xs text-[#5A6B82] mt-1">
+              <h3 className="font-display text-xl font-extrabold text-white">Upload Music From Device</h3>
+              <p className="text-xs text-zinc-400 mt-1">
                 {isAdmin || songFeeZmw <= 0
                   ? 'Upload and publish songs free with automatic Zedvevo MP3 jingle mastering.'
                   : `Song upload only charge: K${songFeeZmw} ZMW via Mobile Money per song release. Includes automatic Zedvevo MP3 jingle mastering.`}
               </p>
             </div>
-            <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl tabular-nums">
+            <span className="bg-[#C8F900]/15 border border-[#C8F900]/35 text-[#C8F900] font-extrabold text-xs px-3.5 py-1.5 rounded-full tabular-nums">
               {isAdmin || songFeeZmw <= 0 ? 'Free Upload' : `Song Fee: K${songFeeZmw} ZMW`}
             </span>
           </div>
@@ -2292,10 +2293,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           )}
 
           {verifiedSongProof && (
-            <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+            <div className="rounded-2xl p-4 bg-emerald-500/15 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-200">
               <div>
                 <p className="font-extrabold">Payment Verified ({verifiedSongProof.paymentReference})</p>
-                <p className="text-[11px] mt-0.5">
+                <p className="text-[11px] mt-0.5 text-emerald-200/80">
                   Your payment proof is locked to this upload session — click below to complete processing without paying again.
                 </p>
               </div>
@@ -2303,7 +2304,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 type="button"
                 disabled={musicSubmitting}
                 onClick={() => void executeSongProcessingAndPublish(verifiedSongProof)}
-                className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
+                className="zed-btn-gold font-extrabold px-4 py-2 rounded-full text-xs"
               >
                 {musicSubmitting ? 'Processing...' : 'Resume Upload (Already Paid)'}
               </button>
@@ -2324,13 +2325,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               .map((pendingPaid) => (
                 <div
                   key={pendingPaid.paymentReference}
-                  className="rounded-2xl p-4 bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900"
+                  className="rounded-2xl p-4 bg-emerald-500/15 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-200"
                 >
                   <div>
                     <p className="font-extrabold">
                       Saved Paid Song Upload Ready to Resume ({pendingPaid.paymentReference})
                     </p>
-                    <p className="text-[11px] mt-0.5">
+                    <p className="text-[11px] mt-0.5 text-emerald-200/80">
                       {pendingPaid.title ? `"${pendingPaid.title}" — ` : ''}
                       Your upload payment is already verified in the database. Re-select your audio &amp; cover artwork if cleared by refresh, then tap Resume to publish without paying again.
                     </p>
@@ -2355,7 +2356,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         void executeSongProcessingAndPublish(restored);
                       }
                     }}
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs"
+                    className="bg-emerald-500 hover:bg-emerald-400 text-[#05050A] font-extrabold px-4 py-2 rounded-full text-xs"
                   >
                     Attach Paid Receipt (No Extra Charge)
                   </button>
@@ -2374,35 +2375,35 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               .map((failedTx) => (
                 <div
                   key={failedTx.paymentReference}
-                  className="rounded-2xl p-4 bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900"
+                  className="rounded-2xl p-4 bg-rose-500/15 border border-rose-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200"
                 >
                   <div>
                     <p className="font-extrabold">
                       Upload Rejected — Lipila Payment Failed ({failedTx.paymentReference})
                     </p>
-                    <p className="text-[11px] mt-0.5">
+                    <p className="text-[11px] mt-0.5 text-rose-200/80">
                       {failedTx.failureReason || failedTx.statusMessage || `Status: ${failedTx.status}. Your song was not published.`}
                     </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-extrabold uppercase">
+                  <span className="px-2.5 py-1 rounded-full bg-rose-500/25 border border-rose-400/40 text-rose-100 text-[10px] font-extrabold uppercase">
                     {failedTx.status.replace('_', ' ')}
                   </span>
                 </div>
               ))}
 
-          <div className="rounded-2xl p-4 bg-[#EDF3FC] border border-[#236BCE]/25 flex items-start gap-3">
+          <div className="rounded-2xl p-4 bg-[#151520] border border-[#D946EF]/30 flex items-start gap-3">
             {jingleSettings.enabled && jingleSettings.jingleUrl ? (
-              <ShieldCheck className="w-5 h-5 text-[#236BCE] shrink-0 mt-0.5" />
+              <ShieldCheck className="w-5 h-5 text-[#C8F900] shrink-0 mt-0.5" />
             ) : (
-              <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <Clock className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             )}
-            <div className="text-xs text-[#142238]">
-              <p className="font-bold text-[#071B3A]">
+            <div className="text-xs text-zinc-300">
+              <p className="font-bold text-white">
                 {jingleSettings.enabled && jingleSettings.jingleUrl
                   ? `Automatic Zedvevo Jingle Active (${jingleSettings.position === 'beginning' ? 'Intro' : 'Outro'})`
                   : 'Official Jingle Pending Admin Setup'}
               </p>
-              <p className="text-[#5A6B82] mt-0.5">
+              <p className="text-zinc-400 mt-0.5">
                 {jingleSettings.enabled && jingleSettings.jingleUrl
                   ? `Zedvevo will mix "${jingleSettings.jingleName || 'Official Jingle'}" into your track before publishing.`
                   : 'Your song will stream immediately and wait for admin jingle branding before MP3 downloads unlock.'}
@@ -2412,12 +2413,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <form onSubmit={handleMusicUploadSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center transition-colors">
-                <Music className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
-                <span className="text-xs font-bold text-[#071B3A] block truncate">
+              <label className="block bg-[#151520] border-2 border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-4 cursor-pointer text-center transition-colors">
+                <Music className="w-6 h-6 text-[#C8F900] mx-auto mb-1.5" />
+                <span className="text-xs font-bold text-white block truncate">
                   {audioFile ? audioFile.name : 'Select Audio File (MP3/WAV/FLAC)'}
                 </span>
-                <span className="text-[11px] text-[#5A6B82]">
+                <span className="text-[11px] text-zinc-400">
                   {audioFile ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 200 MB · MP3/WAV/FLAC'}
                 </span>
                 <input
@@ -2439,19 +2440,19 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               </label>
 
               <label
-                className={`block bg-[#F5F7FA] border-2 border-dashed rounded-2xl p-4 cursor-pointer text-center transition-colors ${
-                  coverFile ? 'border-emerald-400 bg-emerald-50/40' : 'border-[#DCE6F2] hover:border-[#236BCE]'
+                className={`block bg-[#151520] border-2 border-dashed rounded-2xl p-4 cursor-pointer text-center transition-colors ${
+                  coverFile ? 'border-emerald-400/60 bg-emerald-500/10' : 'border-white/15 hover:border-[#C8F900]'
                 }`}
               >
                 {coverPreview ? (
-                  <img src={coverPreview} alt="Song cover artwork preview" className="w-12 h-12 rounded-xl object-cover mx-auto mb-1.5 ring-2 ring-emerald-300" />
+                  <img src={coverPreview} alt="Song cover artwork preview" className="w-12 h-12 rounded-xl object-cover mx-auto mb-1.5 ring-2 ring-emerald-400/60" />
                 ) : (
-                  <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                  <Upload className="w-6 h-6 text-[#F0ABFC] mx-auto mb-1.5" />
                 )}
-                <span className="text-xs font-bold text-[#071B3A] block truncate">
+                <span className="text-xs font-bold text-white block truncate">
                   {coverFile ? coverFile.name : 'Cover Artwork (Required)'}
                 </span>
-                <span className="text-[11px] text-[#5A6B82]">
+                <span className="text-[11px] text-zinc-400">
                   {coverFile
                     ? `${(coverFile.size / (1024 * 1024)).toFixed(2)} MB · Original image preserved`
                     : 'JPG, PNG, or WebP (max 15 MB) · Required to publish'}
@@ -2490,80 +2491,80 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Title</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Song Title</label>
                 <input
                   type="text"
                   value={songTitle}
                   onChange={(e) => setSongTitle(e.target.value)}
                   placeholder="Enter song title"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   required
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist Name (Custom / Optional)</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Artist Name (Custom / Optional)</label>
                 <input
                   type="text"
                   maxLength={120}
                   value={songArtistName}
                   onChange={(e) => setSongArtistName(e.target.value)}
                   placeholder={currentProfile.displayName || 'Enter artist name'}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Genre</label>
                 <select
                   value={songGenre}
                   onChange={(e) => setSongGenre(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 >
-                  <option value="Afro-Pop">Afro-Pop</option>
-                  <option value="Hip Hop">Hip Hop</option>
-                  <option value="Zed Beats">Zed Beats</option>
-                  <option value="Afro-Soul">Afro-Soul</option>
-                  <option value="Gospel">Gospel</option>
-                  <option value="Amapiano">Amapiano</option>
-                  <option value="R&B">R&amp;B</option>
+                  <option value="Afro-Pop" className="bg-[#151520] text-white">Afro-Pop</option>
+                  <option value="Hip Hop" className="bg-[#151520] text-white">Hip Hop</option>
+                  <option value="Zed Beats" className="bg-[#151520] text-white">Zed Beats</option>
+                  <option value="Afro-Soul" className="bg-[#151520] text-white">Afro-Soul</option>
+                  <option value="Gospel" className="bg-[#151520] text-white">Gospel</option>
+                  <option value="Amapiano" className="bg-[#151520] text-white">Amapiano</option>
+                  <option value="R&B" className="bg-[#151520] text-white">R&amp;B</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featuring Artist (Optional)</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Featuring Artist (Optional)</label>
                 <input
                   type="text"
                   value={songFeaturing}
                   onChange={(e) => setSongFeaturing(e.target.value)}
                   placeholder="Optional featuring artist"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer (Optional)</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Producer (Optional)</label>
                 <input
                   type="text"
                   value={songProducer}
                   onChange={(e) => setSongProducer(e.target.value)}
                   placeholder="Producer name"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Attach to Album (Optional)</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Attach to Album (Optional)</label>
                 {myAlbums.length > 0 ? (
                   <select
                     value={songAlbumId}
                     onChange={(e) => setSongAlbumId(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="">Single Release (No Album)</option>
+                    <option value="" className="bg-[#151520] text-white">Single Release (No Album)</option>
                     {myAlbums.map((alb) => (
-                      <option key={alb.id} value={alb.id}>
+                      <option key={alb.id} value={alb.id} className="bg-[#151520] text-white">
                         {alb.title}
                       </option>
                     ))}
@@ -2574,49 +2575,49 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     value={songAlbumName}
                     onChange={(e) => setSongAlbumName(e.target.value)}
                     placeholder="Single or EP title"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 )}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics (Optional)</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Lyrics (Optional)</label>
               <textarea
                 value={songLyrics}
                 onChange={(e) => setSongLyrics(e.target.value)}
                 placeholder="Paste lyrics..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
             <div className="space-y-2 pt-1">
-              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={publishNow}
                   onChange={(e) => setPublishNow(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Publish immediately to Music catalog (uncheck to save as Draft)
               </label>
 
-              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={downloadPermitted}
                   onChange={(e) => setDownloadPermitted(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Permit fans to download official Zedvevo branded MP3
               </label>
 
-              <label className="flex items-start gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <label className="flex items-start gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={copyrightOk}
                   onChange={(e) => setCopyrightOk(e.target.checked)}
-                  className="accent-[#236BCE] mt-0.5"
+                  className="accent-[#C8F900] mt-0.5"
                   required
                 />
                 <span>
@@ -2627,17 +2628,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             {musicSubmitting && (
               <div className="space-y-1.5">
-                <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
-                  <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${musicProgress}%` }} />
+                <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
+                  <div className="bg-gradient-to-r from-[#C8F900] to-[#D946EF] h-full transition-all" style={{ width: `${musicProgress}%` }} />
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] text-[#5A6B82] tabular-nums flex-1 min-w-0 truncate">
+                  <p className="text-[11px] text-zinc-400 tabular-nums flex-1 min-w-0 truncate">
                     {musicStepLabel || 'Processing...'} ({musicProgress}%)
                   </p>
                   <button
                     type="button"
                     onClick={() => musicUploadAbortRef.current?.abort()}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5A6B82] hover:text-red-600 px-2 py-0.5 rounded-lg border border-[#DCE6F2] hover:border-red-200 bg-white shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-300 hover:text-rose-300 px-2.5 py-0.5 rounded-full border border-white/15 hover:border-rose-400/40 bg-[#151520] shrink-0 transition-colors"
                   >
                     <X className="w-3 h-3" /> Cancel
                   </button>
@@ -2649,8 +2650,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <div
                 className={`p-3 rounded-xl text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
                   musicStatusMsg.type === 'warning'
-                    ? 'bg-amber-50 border border-amber-200 text-amber-800'
-                    : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                    ? 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
+                    : 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
                 }`}
               >
                 <span className="flex-1 min-w-0">{musicStatusMsg.text}</span>
@@ -2664,7 +2665,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         { adminDirect: isAdmin }
                       )
                     }
-                    className="inline-flex items-center gap-1.5 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1.5 zed-btn-gold disabled:opacity-60 font-extrabold px-3.5 py-2 rounded-full text-xs shrink-0 transition-colors"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
                   </button>
@@ -2675,7 +2676,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="submit"
               disabled={musicSubmitting}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+              className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3.5 rounded-full text-sm transition-colors flex items-center justify-center gap-2"
             >
               <Lock className="w-4 h-4" />
               {musicSubmitting
@@ -2715,16 +2716,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           <div className="ios-card p-6 md:p-8 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-xl font-extrabold text-white">
                   {isCreatorMode ? 'Creator Video Publishing Studio' : 'Upload & Publish Video'}
                 </h3>
-                <p className="text-xs text-[#5A6B82] mt-1">
+                <p className="text-xs text-zinc-400 mt-1">
                   {isAdmin || videoFeeZmw <= 0
                     ? 'Publish videos free directly to Official Zedvevo Videos.'
                     : `Video upload only charge: K${videoFeeZmw} ZMW via Mobile Money per video upload. Videos publish centrally to Official Zedvevo Videos.`}
                 </p>
               </div>
-              <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl tabular-nums">
+              <span className="bg-[#C8F900]/15 border border-[#C8F900]/35 text-[#C8F900] font-extrabold text-xs px-3.5 py-1.5 rounded-full tabular-nums">
                 {isAdmin || videoFeeZmw <= 0 ? 'Free Upload' : `Video Fee: K${videoFeeZmw} ZMW`}
               </span>
             </div>
@@ -2738,10 +2739,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             )}
 
             {verifiedVideoProof && (
-              <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+              <div className="rounded-2xl p-4 bg-emerald-500/15 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-200">
                 <div>
                   <p className="font-extrabold">Payment Verified ({verifiedVideoProof.paymentReference})</p>
-                  <p className="text-[11px] mt-0.5">
+                  <p className="text-[11px] mt-0.5 text-emerald-200/80">
                     Your payment receipt is saved for this session — retry uploading without paying again.
                   </p>
                 </div>
@@ -2749,7 +2750,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   type="button"
                   disabled={videoSubmitting}
                   onClick={() => void executeVideoUploadAndPublish(verifiedVideoProof)}
-                  className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
+                  className="zed-btn-gold font-extrabold px-4 py-2 rounded-full text-xs"
                 >
                   {videoSubmitting ? 'Publishing...' : 'Resume Upload (Already Paid)'}
                 </button>
@@ -2770,13 +2771,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 .map((pendingPaid) => (
                   <div
                     key={pendingPaid.paymentReference}
-                    className="rounded-2xl p-4 bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900"
+                    className="rounded-2xl p-4 bg-emerald-500/15 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-200"
                   >
                     <div>
                       <p className="font-extrabold">
                         Saved Paid Video Upload Ready to Resume ({pendingPaid.paymentReference})
                       </p>
-                      <p className="text-[11px] mt-0.5">
+                      <p className="text-[11px] mt-0.5 text-emerald-200/80">
                         {pendingPaid.title ? `"${pendingPaid.title}" — ` : ''}
                         Your upload payment is already verified in the database. Re-select your video if cleared by refresh, then resume without paying again.
                       </p>
@@ -2797,7 +2798,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         if (pendingPaid.title && !videoTitle) setVideoTitle(pendingPaid.title);
                         setVerifiedVideoProof(restored);
                       }}
-                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs"
+                      className="bg-emerald-500 hover:bg-emerald-400 text-[#05050A] font-extrabold px-4 py-2 rounded-full text-xs"
                     >
                       Attach Paid Receipt (No Extra Charge)
                     </button>
@@ -2816,17 +2817,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 .map((failedTx) => (
                   <div
                     key={failedTx.paymentReference}
-                    className="rounded-2xl p-4 bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900"
+                    className="rounded-2xl p-4 bg-rose-500/15 border border-rose-400/35 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200"
                   >
                     <div>
                       <p className="font-extrabold">
                         Upload Rejected — Lipila Payment Failed ({failedTx.paymentReference})
                       </p>
-                      <p className="text-[11px] mt-0.5">
+                      <p className="text-[11px] mt-0.5 text-rose-200/80">
                         {failedTx.failureReason || failedTx.statusMessage || `Status: ${failedTx.status}. Your video was not published.`}
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-extrabold uppercase">
+                    <span className="px-2.5 py-1 rounded-full bg-rose-500/25 border border-rose-400/40 text-rose-100 text-[10px] font-extrabold uppercase">
                       {failedTx.status.replace('_', ' ')}
                     </span>
                   </div>
@@ -2836,8 +2837,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <button
                 type="button"
                 onClick={() => setVideoSource('central_publish')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold ${
-                  videoSource === 'central_publish' ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                className={`px-4 py-2.5 rounded-full text-xs font-bold transition-colors ${
+                  videoSource === 'central_publish'
+                    ? 'zed-btn-icon'
+                    : 'bg-[#151520] text-zinc-400 border border-white/10 hover:text-white'
                 }`}
               >
                 Publish to Official Zedvevo Videos
@@ -2845,8 +2848,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <button
                 type="button"
                 onClick={() => setVideoSource('device')}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold ${
-                  videoSource === 'device' ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                className={`px-4 py-2.5 rounded-full text-xs font-bold transition-colors ${
+                  videoSource === 'device'
+                    ? 'zed-btn-icon'
+                    : 'bg-[#151520] text-zinc-400 border border-white/10 hover:text-white'
                 }`}
               >
                 Upload Direct Device Stream
@@ -2855,12 +2860,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             <form onSubmit={handleVideoUploadSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center">
-                  <Video className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
-                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                <label className="block bg-[#151520] border-2 border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-4 cursor-pointer text-center transition-colors">
+                  <Video className="w-6 h-6 text-[#C8F900] mx-auto mb-1.5" />
+                  <span className="text-xs font-bold text-white block truncate">
                     {videoFile ? videoFile.name : 'Select Video File (MP4 / MOV / WEBM)'}
                   </span>
-                  <span className="text-[11px] text-[#5A6B82]">
+                  <span className="text-[11px] text-zinc-400">
                     {videoFile ? `${(videoFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 200 MB from device'}
                   </span>
                   <input
@@ -2892,7 +2897,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   />
                 </label>
 
-                <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center">
+                <label className="block bg-[#151520] border-2 border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-4 cursor-pointer text-center transition-colors">
                   {thumbPreview ? (
                     <img
                       src={thumbPreview}
@@ -2900,14 +2905,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       className="w-16 h-10 rounded-lg object-cover mx-auto mb-1.5"
                     />
                   ) : (
-                    <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                    <Upload className="w-6 h-6 text-[#F0ABFC] mx-auto mb-1.5" />
                   )}
-                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                  <span className="text-xs font-bold text-white block truncate">
                     {thumbFile
                       ? thumbFile.name
                       : 'Custom Thumbnail (Optional · Auto-Captured)'}
                   </span>
-                  <span className="text-[11px] text-[#5A6B82]">1280×720 16:9 JPG/PNG/WEBP</span>
+                  <span className="text-[11px] text-zinc-400">1280×720 16:9 JPG/PNG/WEBP</span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -2931,74 +2936,74 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Video Title</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Video Title</label>
                   <input
                     type="text"
                     value={videoTitle}
                     onChange={(e) => setVideoTitle(e.target.value)}
                     placeholder="Enter video title"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist Name (Custom / Optional)</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Artist Name (Custom / Optional)</label>
                   <input
                     type="text"
                     maxLength={120}
                     value={videoArtistName}
                     onChange={(e) => setVideoArtistName(e.target.value)}
                     placeholder={currentProfile.displayName || 'Enter artist name'}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Category</label>
                   <select
                     value={videoCategory}
                     onChange={(e) => setVideoCategory(e.target.value as typeof videoCategory)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="music">Music Video</option>
-                    <option value="live">Live Performance</option>
-                    <option value="interview">Interview</option>
-                    <option value="documentary">Documentary</option>
-                    <option value="short">Short Video</option>
+                    <option value="music" className="bg-[#151520] text-white">Music Video</option>
+                    <option value="live" className="bg-[#151520] text-white">Live Performance</option>
+                    <option value="interview" className="bg-[#151520] text-white">Interview</option>
+                    <option value="documentary" className="bg-[#151520] text-white">Documentary</option>
+                    <option value="short" className="bg-[#151520] text-white">Short Video</option>
                   </select>
                 </div>
               </div>
 
               {videoSource === 'central_publish' && (
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Visibility</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Visibility</label>
                   <select
                     value={privacyStatus}
                     onChange={(e) => setPrivacyStatus(e.target.value as 'public' | 'unlisted' | 'private')}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="public">Public (Live on Zedvevo Videos)</option>
-                    <option value="unlisted">Unlisted</option>
-                    <option value="private">Private Draft</option>
+                    <option value="public" className="bg-[#151520] text-white">Public (Live on Zedvevo Videos)</option>
+                    <option value="unlisted" className="bg-[#151520] text-white">Unlisted</option>
+                    <option value="private" className="bg-[#151520] text-white">Private Draft</option>
                   </select>
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Description</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Description</label>
                 <textarea
                   value={videoDescription}
                   onChange={(e) => setVideoDescription(e.target.value)}
                   placeholder="Describe this video..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-20 resize-none text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm h-20 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
               {videoSubmitting && (
                 <div className="space-y-1">
-                  <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
-                    <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${videoProgress}%` }} />
+                  <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
+                    <div className="bg-gradient-to-r from-[#C8F900] to-[#D946EF] h-full transition-all" style={{ width: `${videoProgress}%` }} />
                   </div>
-                  <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                  <p className="text-[11px] text-zinc-400 tabular-nums">
                     {videoSource === 'central_publish'
                       ? 'Publishing to Official Zedvevo Videos'
                       : 'Uploading from device'}
@@ -3011,8 +3016,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <div
                   className={`p-3 rounded-xl space-y-2 text-xs font-semibold ${
                     videoStatusMsg.type === 'warning'
-                      ? 'bg-amber-50 border border-amber-200 text-amber-800'
-                      : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      ? 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
+                      : 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3027,7 +3032,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                             { adminDirect: isAdmin }
                           )
                         }
-                        className="inline-flex items-center gap-1.5 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 transition-colors"
+                        className="inline-flex items-center gap-1.5 zed-btn-gold disabled:opacity-60 font-extrabold px-3.5 py-2 rounded-full text-xs shrink-0 transition-colors"
                       >
                         <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
                       </button>
@@ -3037,7 +3042,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <button
                       type="button"
                       onClick={() => openVideoInsideZedvevo({ kind: 'youtube', video: publishedVideoTarget })}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#071B3A] text-white px-4 py-2 rounded-xl hover:bg-[#102D52]"
+                      className="inline-flex items-center gap-1.5 text-xs font-extrabold zed-btn-icon px-4 py-2 rounded-full"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" /> Watch Inside Zedvevo Cinema
                     </button>
@@ -3046,7 +3051,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <button
                       type="button"
                       onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: publishedDirectVideoId })}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#071B3A] text-white px-4 py-2 rounded-xl hover:bg-[#102D52]"
+                      className="inline-flex items-center gap-1.5 text-xs font-extrabold zed-btn-icon px-4 py-2 rounded-full"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" /> Watch Inside Zedvevo Cinema
                     </button>
@@ -3057,7 +3062,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <button
                 type="submit"
                 disabled={videoSubmitting}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+                className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3.5 rounded-full text-sm transition-colors flex items-center justify-center gap-2"
               >
                 <Lock className="w-4 h-4" />
                 {videoSubmitting
@@ -3097,10 +3102,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="max-w-2xl mx-auto space-y-6">
           <form onSubmit={handlePublishStudioPost} className="ios-card p-6 md:p-8 space-y-4">
             <div>
-              <h3 className="font-display text-xl font-extrabold text-[#071B3A] flex items-center gap-2">
-                <ImageIcon className="w-5 h-5 text-[#236BCE]" /> Publish Photo, Short Video or Music Reel
+              <h3 className="font-display text-xl font-extrabold text-white flex items-center gap-2">
+                <ImageIcon className="w-5 h-5 text-[#C8F900]" /> Publish Photo, Short Video or Music Reel
               </h3>
-              <p className="text-xs text-[#5A6B82] mt-1">
+              <p className="text-xs text-zinc-400 mt-1">
                 Post photos, promotional videos, or featured tracks directly to the Zedvevo Community Feed.
               </p>
             </div>
@@ -3110,13 +3115,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               onChange={(e) => setPostCaption(e.target.value)}
               rows={3}
               placeholder="Write your caption, announcement, or behind-the-scenes story..."
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              className="w-full bg-[#151520] border border-white/15 rounded-2xl p-3.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 text-center cursor-pointer">
-                <ImageIcon className="w-5 h-5 text-[#236BCE] mx-auto mb-1" />
-                <span className="text-xs font-bold text-[#071B3A] block truncate">
+              <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-4 text-center cursor-pointer transition-colors">
+                <ImageIcon className="w-5 h-5 text-[#C8F900] mx-auto mb-1" />
+                <span className="text-xs font-bold text-white block truncate">
                   {postMediaFile ? postMediaFile.name : 'Select Photo or Video'}
                 </span>
                 <input
@@ -3143,11 +3148,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     setPostMediaPreview('');
                   }
                 }}
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-[#071B3A]"
+                className="bg-[#151520] border border-white/15 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="">Attach Song (Optional)</option>
+                <option value="" className="bg-[#151520] text-white">Attach Song (Optional)</option>
                 {tracks.map((t) => (
-                  <option key={t.id} value={t.id}>
+                  <option key={t.id} value={t.id} className="bg-[#151520] text-white">
                     {t.title} — {t.artistName}
                   </option>
                 ))}
@@ -3155,7 +3160,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </div>
 
             {postMediaPreview && (
-              <div className="relative rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]/5">
+              <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-[#05050A]">
                 {postMediaFile?.type.startsWith('video/') ? (
                   <video src={postMediaPreview} controls className="w-full max-h-64 object-contain bg-black" />
                 ) : (
@@ -3166,15 +3171,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             {postSubmitting && postUploadPct > 0 && (
               <div className="space-y-1">
-                <div className="w-full h-2 bg-[#DCE6F2] rounded-full overflow-hidden">
-                  <div className="h-full bg-[#236BCE]" style={{ width: `${postUploadPct}%` }} />
+                <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-[#C8F900] to-[#D946EF]" style={{ width: `${postUploadPct}%` }} />
                 </div>
-                <p className="text-[11px] text-[#5A6B82] tabular-nums">Uploading media ({postUploadPct}%)...</p>
+                <p className="text-[11px] text-zinc-400 tabular-nums">Uploading media ({postUploadPct}%)...</p>
               </div>
             )}
 
             {postMsg && (
-              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5">
+              <p className="text-xs font-semibold text-[#C8F900] bg-[#C8F900]/10 border border-[#C8F900]/30 rounded-xl px-4 py-2.5">
                 {postMsg}
               </p>
             )}
@@ -3182,7 +3187,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="submit"
               disabled={postSubmitting || (!postCaption.trim() && !postMediaFile && !postTrackId)}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white font-bold py-3 rounded-2xl text-xs inline-flex items-center justify-center gap-2"
+              className="w-full zed-btn-icon disabled:opacity-50 font-extrabold py-3 rounded-full text-xs inline-flex items-center justify-center gap-2 transition-colors"
             >
               <Send className="w-4 h-4" /> {postSubmitting ? 'Publishing...' : 'Publish to Community Feed'}
             </button>
@@ -3190,14 +3195,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <div className="ios-card p-6 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="font-bold text-sm text-[#071B3A]">
+              <h4 className="font-bold text-sm text-white">
                 My Feed Posts ({feedPosts.filter((p) => p.userId === firebaseUser.uid).length})
               </h4>
               {feedPosts.filter((p) => p.userId === firebaseUser.uid).length > 8 && (
                 <button
                   type="button"
                   onClick={() => setShowAllFeedPosts((prev) => !prev)}
-                  className="text-xs font-bold text-[#236BCE] hover:underline"
+                  className="text-xs font-bold text-[#C8F900] hover:underline"
                 >
                   {showAllFeedPosts ? 'Show Less' : 'Show All'}
                 </button>
@@ -3207,9 +3212,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               ? feedPosts.filter((p) => p.userId === firebaseUser.uid)
               : feedPosts.filter((p) => p.userId === firebaseUser.uid).slice(0, 8)
             ).map((p) => (
-              <div key={p.id} className="p-3 rounded-xl bg-[#F5F7FA] text-xs space-y-1">
-                <p className="text-[#071B3A] font-medium line-clamp-2">{p.content}</p>
-                <p className="text-[11px] text-[#5A6B82] tabular-nums">
+              <div key={p.id} className="p-3 rounded-xl bg-[#151520] border border-white/10 text-xs space-y-1">
+                <p className="text-white font-medium line-clamp-2">{p.content}</p>
+                <p className="text-[11px] text-zinc-400 tabular-nums">
                   {p.likes} likes · {p.commentsCount} comments · {p.reposts || 0} shares
                 </p>
               </div>
@@ -3222,18 +3227,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       {studioTab === 'label_roster' && (
         <div className="space-y-6">
           {rosterMsg && (
-            <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-2.5 rounded-xl text-xs font-semibold">
+            <div className="bg-[#C8F900]/10 border border-[#C8F900]/30 text-[#C8F900] px-4 py-2.5 rounded-xl text-xs font-semibold">
               {rosterMsg}
             </div>
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#236BCE]" /> Signed Label Roster ({managedArtists.length})
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-[#C8F900]" /> Signed Label Roster ({managedArtists.length})
               </h3>
               {managedArtists.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   No artists on your roster yet. Add artists from the directory on the right.
                 </p>
               ) : (
@@ -3242,18 +3247,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     const aTracks = tracks.filter((t) => t.artistId === artist.uid);
                     const aStreams = aTracks.reduce((sum, t) => sum + t.plays, 0);
                     return (
-                      <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                      <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#151520] border border-white/10">
                         <div className="flex items-center gap-3 min-w-0">
                           {artist.avatarUrl ? (
                             <SmartImage src={artist.avatarUrl} alt={artist.displayName} fallbackType="avatar" fallbackLabel={artist.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                           ) : (
-                            <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                            <div className="w-10 h-10 rounded-full bg-[#C8F900] text-[#05050A] font-extrabold flex items-center justify-center shrink-0">
                               {artist.displayName.charAt(0).toUpperCase()}
                             </div>
                           )}
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-[#071B3A] truncate">{artist.displayName}</p>
-                            <p className="text-[11px] text-[#5A6B82] tabular-nums truncate">
+                            <p className="text-sm font-bold text-white truncate">{artist.displayName}</p>
+                            <p className="text-[11px] text-zinc-400 tabular-nums truncate">
                               {aTracks.length} songs · {formatViewsMetric(aStreams)} · {formatFollowersMetric(artist.followersCount)}
                             </p>
                           </div>
@@ -3270,7 +3275,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                               setRosterBusyUid(null);
                             }
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#5A6B82] hover:text-red-600 shrink-0"
+                          className="px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-zinc-300 hover:text-rose-300 shrink-0"
                         >
                           Remove
                         </button>
@@ -3282,20 +3287,20 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </div>
 
             <div className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">Add Artists to Roster</h3>
+              <h3 className="font-display text-lg font-extrabold text-white">Add Artists to Roster</h3>
               <input
                 type="text"
                 value={rosterSearch}
                 onChange={(e) => setRosterSearch(e.target.value)}
                 placeholder="Search artists by name or genre..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#071B3A]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {candidateArtists.slice(0, 20).map((artist) => (
-                  <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                  <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#151520] border border-white/10">
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#071B3A] truncate">{artist.displayName}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate capitalize">
+                      <p className="text-xs font-bold text-white truncate">{artist.displayName}</p>
+                      <p className="text-[11px] text-zinc-400 truncate capitalize">
                         {artist.role} · {artist.genre || 'Music'} · {formatFollowersMetric(artist.followersCount)}
                       </p>
                     </div>
@@ -3311,7 +3316,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                           setRosterBusyUid(null);
                         }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold shrink-0"
+                      className="px-3.5 py-1.5 rounded-full zed-btn-icon text-xs font-extrabold shrink-0"
                     >
                       + Sign Artist
                     </button>
@@ -3328,22 +3333,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="space-y-6">
           <div className="ios-card p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-lg font-extrabold text-white">
                 My Uploaded Songs ({myTracks.length})
               </h3>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setStudioTab('albums')}
-                  className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                  className="bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold px-4 py-2 rounded-full inline-flex items-center gap-1.5"
                 >
-                  <Disc3 className="w-3.5 h-3.5" />{' '}
+                  <Disc3 className="w-3.5 h-3.5 text-[#F0ABFC]" />{' '}
                   {isAdmin || albumFeeZmw <= 0 ? 'Upload Album (Free)' : `Upload Album (K${albumFeeZmw})`}
                 </button>
                 <button
                   type="button"
                   onClick={() => setStudioTab('upload_music')}
-                  className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                  className="zed-btn-gold text-xs font-extrabold px-4 py-2 rounded-full inline-flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />{' '}
                   {isAdmin || songFeeZmw <= 0 ? 'New Song (Free)' : `New Song (K${songFeeZmw})`}
@@ -3352,16 +3357,20 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </div>
 
             {myTracks.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">You have not uploaded any songs yet.</p>
+              <p className="text-xs text-zinc-400">You have not uploaded any songs yet.</p>
             ) : (
-              <div className="divide-y divide-[#DCE6F2]">
+              <div className="divide-y divide-white/10">
                 {myTracks.map((track) => (
                   <div key={track.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <SmartImage src={track.coverUrl} alt={track.title} fallbackType="music" className="w-12 h-12 rounded-xl object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => playTrack(track, myTracks)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+                    >
+                      <SmartImage src={track.coverUrl} alt={track.title} fallbackType="music" className="w-12 h-12 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#071B3A] truncate">{track.title}</p>
-                        <p className="text-xs text-[#5A6B82] tabular-nums flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-sm text-white group-hover:text-[#C8F900] transition-colors truncate">{track.title}</p>
+                        <p className="text-xs text-zinc-400 tabular-nums flex flex-wrap items-center gap-1.5">
                           <span>{track.genre}</span>
                           <span>·</span>
                           <span>{formatViewsMetric(track.plays)}</span>
@@ -3369,25 +3378,31 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                           <span>{formatLikesMetric(track.likes)}</span>
                           <span>·</span>
                           <span>{track.isPublished ? 'Published' : 'Draft'}</span>
+                          {(track.createdAt || track.releaseDate) && (
+                            <>
+                              <span>·</span>
+                              <span>{formatReleasedAgo(track.createdAt, track.releaseDate)}</span>
+                            </>
+                          )}
                           <span>·</span>
-                          <span className={track.jingleApplied ? 'text-[#236BCE] font-semibold' : 'text-amber-700 font-semibold'}>
+                          <span className={track.jingleApplied ? 'text-[#FACC15] font-semibold' : 'text-amber-300 font-semibold'}>
                             {track.jingleApplied ? 'Jingle Applied' : 'Pending Jingle'}
                           </span>
                         </p>
                       </div>
-                    </div>
+                    </button>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => playTrack(track, myTracks)}
-                        className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1"
+                        className="px-3.5 py-1.5 rounded-full zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1"
                       >
-                        <Play className="w-3.5 h-3.5" /> Play
+                        <Play className="w-3.5 h-3.5 fill-current" /> Play
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditTrackModal(track)}
-                        className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-xs font-bold text-[#102D52] inline-flex items-center gap-1"
+                        className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1"
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Edit
                       </button>
@@ -3399,9 +3414,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           </div>
 
           {albumMsg && (
-            <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-3 rounded-2xl text-xs font-semibold flex justify-between">
+            <div className="bg-[#C8F900]/10 border border-[#C8F900]/30 text-[#C8F900] px-4 py-3 rounded-2xl text-xs font-semibold flex justify-between">
               <span>{albumMsg}</span>
-              <button type="button" onClick={() => setAlbumMsg('')} className="text-[#236BCE] font-bold">
+              <button type="button" onClick={() => setAlbumMsg('')} className="text-white hover:underline font-bold">
                 Dismiss
               </button>
             </div>
@@ -3410,8 +3425,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Create Album */}
             <form onSubmit={handleCreateAlbum} className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Disc className="w-5 h-5 text-[#236BCE]" /> Create Album / EP
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Disc className="w-5 h-5 text-[#C8F900]" /> Create Album / EP
               </h3>
               <input
                 type="text"
@@ -3419,35 +3434,35 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 value={albumTitle}
                 onChange={(e) => setAlbumTitle(e.target.value)}
                 placeholder="Album Title"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <div className="grid grid-cols-2 gap-3">
                 <select
                   value={albumGenre}
                   onChange={(e) => setAlbumGenre(e.target.value)}
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 >
-                  <option value="Afro-Pop">Afro-Pop</option>
-                  <option value="Hip Hop">Hip Hop</option>
-                  <option value="Zed Beats">Zed Beats</option>
-                  <option value="Gospel">Gospel</option>
-                  <option value="Amapiano">Amapiano</option>
-                  <option value="Afro-Soul">Afro-Soul</option>
+                  <option value="Afro-Pop" className="bg-[#151520] text-white">Afro-Pop</option>
+                  <option value="Hip Hop" className="bg-[#151520] text-white">Hip Hop</option>
+                  <option value="Zed Beats" className="bg-[#151520] text-white">Zed Beats</option>
+                  <option value="Gospel" className="bg-[#151520] text-white">Gospel</option>
+                  <option value="Amapiano" className="bg-[#151520] text-white">Amapiano</option>
+                  <option value="Afro-Soul" className="bg-[#151520] text-white">Afro-Soul</option>
                 </select>
                 <input
                   type="date"
                   value={albumReleaseDate}
                   onChange={(e) => setAlbumReleaseDate(e.target.value)}
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <textarea
                 value={albumDescription}
                 onChange={(e) => setAlbumDescription(e.target.value)}
                 placeholder="Album story or credits..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2 text-sm h-20 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2 text-sm h-20 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
-              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+              <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-xl p-3 text-center text-xs font-bold text-white cursor-pointer transition-colors">
                 {albumCoverFile ? albumCoverFile.name : 'Upload Album Cover Art (Optional · Auto-Generated if Empty)'}
                 <input
                   type="file"
@@ -3459,10 +3474,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
               {myTracks.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-xs font-bold text-[#071B3A]">Include Uploaded Tracks</p>
-                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#F5F7FA] p-2.5 rounded-xl border border-[#DCE6F2]">
+                  <p className="text-xs font-bold text-zinc-200">Include Uploaded Tracks</p>
+                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#151520] p-2.5 rounded-xl border border-white/10">
                     {myTracks.map((t) => (
-                      <label key={t.id} className="flex items-center gap-2 text-xs text-[#142238] cursor-pointer">
+                      <label key={t.id} className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={albumSelectedTrackIds.includes(t.id)}
@@ -3473,7 +3488,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                               setAlbumSelectedTrackIds((prev) => prev.filter((id) => id !== t.id));
                             }
                           }}
-                          className="accent-[#236BCE]"
+                          className="accent-[#C8F900]"
                         />
                         <span className="truncate">{t.title}</span>
                       </label>
@@ -3485,7 +3500,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <button
                 type="submit"
                 disabled={albumSubmitting}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+                className="w-full zed-btn-icon font-extrabold py-2.5 rounded-full text-xs transition-colors"
               >
                 {albumSubmitting ? 'Creating Album...' : 'Publish Album'}
               </button>
@@ -3493,8 +3508,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             {/* Create Playlist */}
             <form onSubmit={handleCreatePlaylist} className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <ListMusic className="w-5 h-5 text-[#236BCE]" /> Create Artist Playlist
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <ListMusic className="w-5 h-5 text-[#F0ABFC]" /> Create Artist Playlist
               </h3>
               <input
                 type="text"
@@ -3502,30 +3517,30 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 value={playlistTitle}
                 onChange={(e) => setPlaylistTitle(e.target.value)}
                 placeholder="Playlist Name (e.g. Best of Lusaka)"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <textarea
                 value={playlistDesc}
                 onChange={(e) => setPlaylistDesc(e.target.value)}
                 placeholder="Playlist description..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2 text-sm h-20 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2 text-sm h-20 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
-              <label className="flex items-center gap-2 text-xs font-semibold text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-semibold text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={playlistPublic}
                   onChange={(e) => setPlaylistPublic(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Public playlist (visible across Zedvevo Music)
               </label>
 
               {myTracks.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-xs font-bold text-[#071B3A]">Select Tracks</p>
-                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#F5F7FA] p-2.5 rounded-xl border border-[#DCE6F2]">
+                  <p className="text-xs font-bold text-zinc-200">Select Tracks</p>
+                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#151520] p-2.5 rounded-xl border border-white/10">
                     {myTracks.map((t) => (
-                      <label key={t.id} className="flex items-center gap-2 text-xs text-[#142238] cursor-pointer">
+                      <label key={t.id} className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={playlistSelectedTracks.includes(t.id)}
@@ -3536,7 +3551,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                               setPlaylistSelectedTracks((prev) => prev.filter((id) => id !== t.id));
                             }
                           }}
-                          className="accent-[#236BCE]"
+                          className="accent-[#C8F900]"
                         />
                         <span className="truncate">{t.title}</span>
                       </label>
@@ -3548,7 +3563,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <button
                 type="submit"
                 disabled={playlistSubmitting}
-                className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+                className="w-full zed-btn-icon font-extrabold py-2.5 rounded-full text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Plus className="w-4 h-4" /> {playlistSubmitting ? 'Creating...' : 'Create Playlist'}
               </button>
@@ -3557,26 +3572,26 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A]">My Albums ({myAlbums.length})</h4>
+              <h4 className="font-bold text-sm text-white">My Albums ({myAlbums.length})</h4>
               {myAlbums.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No albums published yet.</p>
+                <p className="text-xs text-zinc-400">No albums published yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {myAlbums.map((alb) => (
                     <div key={alb.id} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <SmartImage src={alb.coverUrl} alt={alb.title} fallbackType="music" className="w-11 h-11 rounded-xl object-cover" />
                         <div className="min-w-0">
-                          <p className="font-bold text-xs text-[#071B3A] truncate">{alb.title}</p>
-                          <p className="text-[11px] text-[#5A6B82]">
-                            {alb.trackIds.length} songs · {alb.releaseDate}
+                          <p className="font-bold text-xs text-white truncate">{alb.title}</p>
+                          <p className="text-[11px] text-zinc-400">
+                            {alb.trackIds.length} songs · {formatReleasedAgo(alb.createdAt, alb.releaseDate) || alb.releaseDate}
                           </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => deleteAlbum(alb.id)}
-                        className="p-2 text-[#5A6B82] hover:text-[#071B3A]"
+                        className="p-2 text-zinc-400 hover:text-rose-400"
                         title="Delete Album"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -3588,23 +3603,23 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A]">My Playlists ({myPlaylists.length})</h4>
+              <h4 className="font-bold text-sm text-white">My Playlists ({myPlaylists.length})</h4>
               {myPlaylists.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No playlists created yet.</p>
+                <p className="text-xs text-zinc-400">No playlists created yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {myPlaylists.map((pl) => (
                     <div key={pl.id} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="font-bold text-xs text-[#071B3A] truncate">{pl.title}</p>
-                        <p className="text-[11px] text-[#5A6B82]">
+                        <p className="font-bold text-xs text-white truncate">{pl.title}</p>
+                        <p className="text-[11px] text-zinc-400">
                           {pl.trackIds.length} songs · {pl.isPublic ? 'Public' : 'Private'}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => deletePlaylist(pl.id)}
-                        className="p-2 text-[#5A6B82] hover:text-[#071B3A]"
+                        className="p-2 text-zinc-400 hover:text-rose-400"
                         title="Delete Playlist"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -3625,30 +3640,30 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="space-y-6">
           <div className="ios-card p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-lg font-extrabold text-white">
                 My Uploaded Videos ({myVideos.length})
               </h3>
               <button
                 type="button"
                 onClick={() => setStudioTab('upload_video')}
-                className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="zed-btn-gold text-xs font-extrabold px-4 py-2 rounded-full inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />{' '}
                 {isAdmin || videoFeeZmw <= 0 ? 'New Video (Free)' : `New Video (K${videoFeeZmw})`}
               </button>
             </div>
             {myVideos.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">No videos published yet.</p>
+              <p className="text-xs text-zinc-400">No videos published yet.</p>
             ) : (
-              <div className="divide-y divide-[#DCE6F2]">
+              <div className="divide-y divide-white/10">
                 {myVideos.map((v) => (
                   <div key={v.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <SmartImage src={v.thumbnailUrl} youtubeId={v.youtubeId} alt={v.title} fallbackType="video" className="w-16 h-10 rounded-lg object-cover" />
                       <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#071B3A] truncate">{v.title}</p>
-                        <p className="text-xs text-[#5A6B82] tabular-nums">
-                          {v.category} · {formatViewsMetric(v.views)} · Zedvevo Videos
+                        <p className="font-bold text-sm text-white truncate">{v.title}</p>
+                        <p className="text-xs text-zinc-400 tabular-nums">
+                          {v.category} · {formatViewsMetric(v.views)} · {formatReleasedAgo(v.createdAt, v.releaseDate) || 'Zedvevo Videos'}
                         </p>
                       </div>
                     </div>
@@ -3656,14 +3671,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       <button
                         type="button"
                         onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: v.id })}
-                        className="px-3.5 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        className="px-3.5 py-1.5 rounded-full zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1.5"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" /> Watch in Zedvevo
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditVideoModal(v)}
-                        className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-xs font-bold text-[#102D52] inline-flex items-center gap-1"
+                        className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1"
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Edit
                       </button>
@@ -3677,26 +3692,26 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           {(myUploadJobs.length > 0 || myUploadHistory.length > 0) && (
             <div className="ios-card p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
+                <h4 className="font-display font-extrabold text-sm text-white">
                   Central @ZedvevoVideos Publishing Status ({myUploadJobs.length})
                 </h4>
                 {myUploadJobs.length > 8 && (
                   <button
                     type="button"
                     onClick={() => setShowAllUploadJobs((prev) => !prev)}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     {showAllUploadJobs ? 'Show Less' : 'Show All'}
                   </button>
                 )}
               </div>
               {myUploadJobs.length > 0 && (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {(showAllUploadJobs ? myUploadJobs : myUploadJobs.slice(0, 8)).map((job) => (
                     <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">{job.title}</p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="font-bold text-white truncate">{job.title}</p>
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {job.status === 'failed'
                             ? job.errorMessage || 'Queued for administrator retry'
                             : job.status === 'completed'
@@ -3705,12 +3720,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         </p>
                       </div>
                       <span
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
                           job.status === 'completed'
-                            ? 'bg-emerald-50 text-emerald-700'
+                            ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
                             : job.status === 'failed'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-[#EDF3FC] text-[#236BCE]'
+                              ? 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
+                              : 'bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC]'
                         }`}
                       >
                         {job.status}
@@ -3728,8 +3743,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       {studioTab === 'followers' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="ios-card p-6 space-y-4">
-            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#236BCE]" /> Followers (
+            <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+              <Users className="w-5 h-5 text-[#C8F900]" /> Followers (
               {formatCompactMetric(
                 Array.isArray(currentProfile.followerIds)
                   ? followersList.length
@@ -3738,34 +3753,34 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               )
             </h3>
             {loadingFollowers ? (
-              <p className="text-xs text-[#5A6B82]">Loading followers...</p>
+              <p className="text-xs text-zinc-400">Loading followers...</p>
             ) : followersList.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">No followers yet. Share your music &amp; videos to grow your audience.</p>
+              <p className="text-xs text-zinc-400">No followers yet. Share your music &amp; videos to grow your audience.</p>
             ) : (
               <div className="space-y-2.5">
                 {followersList.map((person) => {
                   const isFollowing = followedArtistIds.has(person.uid);
                   return (
-                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#151520] border border-white/10">
                       <div className="flex items-center gap-3 min-w-0">
                         {person.avatarUrl ? (
                           <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                         ) : (
-                          <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-full bg-[#C8F900] text-[#05050A] font-extrabold flex items-center justify-center shrink-0">
                             {person.displayName.charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#071B3A] truncate">{person.displayName}</p>
-                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">{person.role}</p>
+                          <p className="text-sm font-bold text-white truncate">{person.displayName}</p>
+                          <p className="text-[11px] text-zinc-400 capitalize truncate">{person.role}</p>
                         </div>
                       </div>
                       {person.uid !== currentProfile.uid && (
                         <button
                           type="button"
                           onClick={() => void toggleFollowArtist(person.uid)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
-                            isFollowing ? 'bg-white border border-[#DCE6F2] text-[#071B3A]' : 'bg-[#071B3A] text-white'
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 ${
+                            isFollowing ? 'bg-white/10 border border-white/15 text-zinc-200' : 'zed-btn-gold font-extrabold'
                           }`}
                         >
                           {isFollowing ? 'Unfollow' : 'Follow'}
@@ -3779,37 +3794,37 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           </div>
 
           <div className="ios-card p-6 space-y-4">
-            <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+            <h3 className="font-display text-lg font-extrabold text-white">
               Following ({followingList.length})
             </h3>
             {loadingFollowers ? (
-              <p className="text-xs text-[#5A6B82]">Loading following...</p>
+              <p className="text-xs text-zinc-400">Loading following...</p>
             ) : followingList.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">You are not following any artists yet.</p>
+              <p className="text-xs text-zinc-400">You are not following any artists yet.</p>
             ) : (
               <div className="space-y-2.5">
                 {followingList.map((person) => {
                   const isFollowing = followedArtistIds.has(person.uid);
                   return (
-                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#151520] border border-white/10">
                       <div className="flex items-center gap-3 min-w-0">
                         {person.avatarUrl ? (
                           <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                         ) : (
-                          <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-full bg-[#C8F900] text-[#05050A] font-extrabold flex items-center justify-center shrink-0">
                             {person.displayName.charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#071B3A] truncate">{person.displayName}</p>
-                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">{person.role}</p>
+                          <p className="text-sm font-bold text-white truncate">{person.displayName}</p>
+                          <p className="text-[11px] text-zinc-400 capitalize truncate">{person.role}</p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => void toggleFollowArtist(person.uid)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
-                          isFollowing ? 'bg-white border border-[#DCE6F2] text-[#071B3A]' : 'bg-[#071B3A] text-white'
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 ${
+                          isFollowing ? 'bg-white/10 border border-white/15 text-zinc-200' : 'zed-btn-gold font-extrabold'
                         }`}
                       >
                         {isFollowing ? 'Unfollow' : 'Follow'}
@@ -3829,22 +3844,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           <div className="ios-card p-6 md:p-8 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Edit Artist / Creator Profile</h3>
-                <p className="text-xs text-[#5A6B82]">Preview your updated public profile before saving changes.</p>
+                <h3 className="font-display text-xl font-extrabold text-white">Edit Artist / Creator Profile</h3>
+                <p className="text-xs text-zinc-400">Preview your updated public profile before saving changes.</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowProfilePreview(true)}
-                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold text-xs px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs px-4 py-2 rounded-full inline-flex items-center gap-1.5"
               >
-                <Eye className="w-3.5 h-3.5 text-[#236BCE]" /> Preview Profile
+                <Eye className="w-3.5 h-3.5 text-[#C8F900]" /> Preview Profile
               </button>
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-2xl p-3 text-center cursor-pointer">
-                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-3 text-center cursor-pointer transition-colors">
+                  <span className="text-xs font-bold text-white block truncate">
                     {avatarFile ? avatarFile.name : 'Upload Avatar From Device'}
                   </span>
                   <input
@@ -3859,8 +3874,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     className="hidden"
                   />
                 </label>
-                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-2xl p-3 text-center cursor-pointer">
-                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-2xl p-3 text-center cursor-pointer transition-colors">
+                  <span className="text-xs font-bold text-white block truncate">
                     {coverProfileFile ? coverProfileFile.name : 'Upload Cover Image From Device'}
                   </span>
                   <input
@@ -3879,102 +3894,102 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist / Display Name</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Artist / Display Name</label>
                   <input
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Username Handle</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Username Handle</label>
                   <input
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="e.g. yomapsmusic"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Country</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Country</label>
                   <input
                     type="text"
                     value={country}
                     onChange={(e) => setCountry(e.target.value)}
                     placeholder="Zambia"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">City</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">City</label>
                   <input
                     type="text"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Lusaka"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Location Display</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Location Display</label>
                   <input
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
                     placeholder="e.g. Lusaka, Zambia"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Primary Genre / Category</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Primary Genre / Category</label>
                   <input
                     type="text"
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
                     placeholder="e.g. Afro-Pop"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Booking Email (Public)</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Booking Email (Public)</label>
                   <input
                     type="email"
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
                     placeholder="bookings@artist.com"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Booking Phone (Public)</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Booking Phone (Public)</label>
                   <input
                     type="text"
                     value={contactPhone}
                     onChange={(e) => setContactPhone(e.target.value)}
                     placeholder="+260..."
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Biography</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Biography</label>
                 <textarea
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
@@ -3984,37 +3999,37 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   value={website}
                   onChange={(e) => setWebsite(e.target.value)}
                   placeholder="Website URL"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="text"
                   value={instagram}
                   onChange={(e) => setInstagram(e.target.value)}
                   placeholder="Instagram"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="text"
                   value={tiktok}
                   onChange={(e) => setTiktok(e.target.value)}
                   placeholder="TikTok"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="text"
                   value={facebook}
                   onChange={(e) => setFacebook(e.target.value)}
                   placeholder="Facebook"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
-              {profileMsg && <p className="text-xs font-semibold text-emerald-700">{profileMsg}</p>}
+              {profileMsg && <p className="text-xs font-semibold text-emerald-300">{profileMsg}</p>}
 
               <button
                 type="submit"
                 disabled={profileSaving}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-2xl text-xs"
+                className="w-full zed-btn-icon font-extrabold py-3 rounded-full text-xs transition-colors"
               >
                 {profileSaving ? 'Saving...' : 'Save Profile'}
               </button>
@@ -4023,54 +4038,54 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           <form onSubmit={handleSecureEmailChange} className="ios-card p-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#236BCE]" /> Account Sign-In Email &amp; Security
+              <h4 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#C8F900]" /> Account Sign-In Email &amp; Security
               </h4>
               {isPasswordProvider && (
                 <button
                   type="button"
                   onClick={() => void handlePasswordReset()}
-                  className="bg-[#EDF3FC] text-[#071B3A] font-bold px-3.5 py-2 rounded-xl text-xs inline-flex items-center gap-1.5"
+                  className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold px-3.5 py-2 rounded-full text-xs inline-flex items-center gap-1.5"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-[#236BCE]" /> Send Password Reset Email
+                  <KeyRound className="w-3.5 h-3.5 text-[#C8F900]" /> Send Password Reset Email
                 </button>
               )}
             </div>
-            <p className="text-xs text-[#5A6B82]">
-              Signed in as <strong className="text-[#071B3A]">{firebaseUser.email}</strong>.
+            <p className="text-xs text-zinc-400">
+              Signed in as <strong className="text-white">{firebaseUser.email}</strong>.
             </p>
             {resetMsg && (
-              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5">
+              <p className="text-xs font-semibold text-[#C8F900] bg-[#C8F900]/10 border border-[#C8F900]/30 rounded-xl px-4 py-2.5">
                 {resetMsg}
               </p>
             )}
             {emailMsg && (
-              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-[#236BCE] shrink-0" /> {emailMsg}
+              <p className="text-xs font-semibold text-[#C8F900] bg-[#C8F900]/10 border border-[#C8F900]/30 rounded-xl px-4 py-2.5 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-[#C8F900] shrink-0" /> {emailMsg}
               </p>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                <Mail className="w-4 h-4 text-[#5A6B82]" />
+              <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 focus-within:border-[#C8F900]">
+                <Mail className="w-4 h-4 text-zinc-400" />
                 <input
                   type="email"
                   required
                   value={newAuthEmail}
                   onChange={(e) => setNewAuthEmail(e.target.value)}
                   placeholder="New verified email address..."
-                  className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                  className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                 />
               </div>
               {isPasswordProvider && (
-                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                  <KeyRound className="w-4 h-4 text-[#5A6B82]" />
+                <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 focus-within:border-[#C8F900]">
+                  <KeyRound className="w-4 h-4 text-zinc-400" />
                   <input
                     type="password"
                     required
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
                     placeholder="Current password..."
-                    className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                    className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                   />
                 </div>
               )}
@@ -4078,7 +4093,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="submit"
               disabled={emailSaving}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs"
+              className="zed-btn-gold font-extrabold px-5 py-2.5 rounded-full text-xs transition-colors"
             >
               {emailSaving ? 'Verifying...' : 'Update Sign-In Email'}
             </button>
@@ -4090,38 +4105,38 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       {studioTab === 'upload_history' && (
         <div className="ios-card p-6 space-y-5">
           <div>
-            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <History className="w-5 h-5 text-[#236BCE]" /> Upload History ({myUploadRecords.length})
+            <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+              <History className="w-5 h-5 text-[#C8F900]" /> Upload History ({myUploadRecords.length})
             </h3>
-            <p className="text-xs text-[#5A6B82] mt-0.5">
+            <p className="text-xs text-zinc-400 mt-0.5">
               Track every song and video upload session, linked payment reference, and publishing result.
             </p>
           </div>
 
           {myUploadRecords.length === 0 && myUploadHistory.length === 0 ? (
-            <p className="text-xs text-[#5A6B82]">No upload attempts recorded yet.</p>
+            <p className="text-xs text-zinc-400">No upload attempts recorded yet.</p>
           ) : (
-            <div className="divide-y divide-[#DCE6F2]">
+            <div className="divide-y divide-white/10">
               {myUploadRecords.map((rec) => (
                 <div key={rec.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="min-w-0">
-                    <p className="font-bold text-[#071B3A] truncate">
-                      {rec.title} <span className="text-[#5A6B82] uppercase">({rec.uploadType})</span>
+                    <p className="font-bold text-white truncate">
+                      {rec.title} <span className="text-zinc-400 uppercase">({rec.uploadType})</span>
                     </p>
-                    <p className="text-[11px] text-[#5A6B82]">
+                    <p className="text-[11px] text-zinc-400">
                       {rec.paymentReference ? `Ref: ${rec.paymentReference}` : `Session: ${rec.id}`}
                       {rec.errorMessage ? ` · ${rec.errorMessage}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#071B3A]">K{rec.feeZmw}</span>
+                    <span className="font-bold text-white">K{rec.feeZmw}</span>
                     <span
-                      className={`px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize ${
+                      className={`px-2.5 py-1 rounded-full font-bold text-[11px] capitalize ${
                         rec.status === 'published'
-                          ? 'bg-emerald-50 text-emerald-700'
+                          ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
                           : rec.status === 'failed'
-                            ? 'bg-red-50 text-red-700'
-                            : 'bg-[#EDF3FC] text-[#236BCE]'
+                            ? 'bg-rose-500/15 border border-rose-400/35 text-rose-200'
+                            : 'bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC]'
                       }`}
                     >
                       {rec.status.replace('_', ' ')}
@@ -4132,12 +4147,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               {myUploadHistory.map((item) => (
                 <div key={item.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                   <div className="min-w-0">
-                    <p className="font-bold text-[#071B3A] truncate">{item.title} (YouTube Central)</p>
-                    <p className="text-[11px] text-[#5A6B82]">{item.youtubeId || item.errorMessage || ''}</p>
+                    <p className="font-bold text-white truncate">{item.title} (YouTube Central)</p>
+                    <p className="text-[11px] text-zinc-400">{item.youtubeId || item.errorMessage || ''}</p>
                   </div>
                   <span
-                    className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${
-                      item.status === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                    className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${
+                      item.status === 'completed'
+                        ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
+                        : 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
                     }`}
                   >
                     {item.status === 'completed' ? 'Published' : 'Needs Retry'}
@@ -4210,49 +4227,49 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         return (
           <div className="ios-card p-6 space-y-5">
             <div>
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Receipt className="w-5 h-5 text-[#236BCE]" /> Mobile Money Payment History ({mergedPayments.length})
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-[#C8F900]" /> Mobile Money Payment History ({mergedPayments.length})
               </h3>
-              <p className="text-xs text-[#5A6B82] mt-0.5">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 Live Lipila Mobile Money upload fee receipts synced directly with the database.
               </p>
             </div>
 
             {mergedPayments.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">No Mobile Money upload payments recorded yet.</p>
+              <p className="text-xs text-zinc-400">No Mobile Money upload payments recorded yet.</p>
             ) : (
-              <div className="divide-y divide-[#DCE6F2]">
+              <div className="divide-y divide-white/10">
                 {mergedPayments.map((pay) => {
                   const isFailed = ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(pay.status);
                   return (
                     <div key={pay.paymentReference} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">
+                        <p className="font-bold text-white truncate">
                           {pay.title || `${pay.uploadType} upload`} · K{pay.amount} {pay.currency}
                         </p>
-                        <p className="text-[11px] text-[#5A6B82]">
-                          {pay.paymentMethod} ({pay.phoneNumber}) · Ref: <span className="font-mono">{pay.paymentReference}</span>
+                        <p className="text-[11px] text-zinc-400">
+                          {pay.paymentMethod} ({pay.phoneNumber}) · Ref: <span className="font-mono text-zinc-300">{pay.paymentReference}</span>
                           {pay.ts > 0 ? ` · ${new Date(pay.ts).toLocaleString()}` : ''}
                         </p>
                         {(pay.failureReason || pay.mediaError || pay.statusMessage) && (
-                          <p className={`text-[11px] mt-0.5 ${isFailed || pay.mediaError ? 'text-red-600 font-semibold' : 'text-[#5A6B82]'}`}>
+                          <p className={`text-[11px] mt-0.5 ${isFailed || pay.mediaError ? 'text-rose-300 font-semibold' : 'text-zinc-400'}`}>
                             {pay.failureReason || pay.mediaError || pay.statusMessage}
                           </p>
                         )}
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         <span
-                          className={`px-2.5 py-1 rounded-lg font-extrabold text-[10px] uppercase tracking-wider ${
+                          className={`px-2.5 py-1 rounded-full font-extrabold text-[10px] uppercase tracking-wider ${
                             pay.status === 'paid'
-                              ? 'bg-emerald-600 text-white'
+                              ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
                               : isFailed
-                                ? 'bg-red-600 text-white'
-                                : 'bg-[#EDF3FC] text-[#236BCE]'
+                                ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                                : 'bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC]'
                           }`}
                         >
                           {pay.status === 'paid' ? 'SUCCESSFUL' : isFailed ? 'FAILED' : pay.status.replace('_', ' ')}
                         </span>
-                        <span className="text-[10px] font-mono font-bold text-[#5A6B82]">
+                        <span className="text-[10px] font-mono font-bold text-zinc-400">
                           {pay.workflowStatus}
                         </span>
                       </div>
@@ -4268,14 +4285,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       {/* MONETIZATION – COMING SOON */}
       {studioTab === 'monetization' && (
         <div className="ios-card p-8 md:p-12 max-w-2xl mx-auto text-center space-y-4">
-          <div className="w-16 h-16 rounded-3xl bg-[#EDF3FC] border border-[#236BCE]/25 text-[#236BCE] flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-3xl bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC] flex items-center justify-center mx-auto">
             <Sparkles className="w-8 h-8" />
           </div>
-          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#236BCE]">COMING SOON</p>
-          <h3 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A]">
+          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#C8F900]">COMING SOON</p>
+          <h3 className="font-display text-2xl md:text-3xl font-extrabold text-white">
             ARTIST MONETIZATION
           </h3>
-          <p className="text-sm text-[#5A6B82] max-w-md mx-auto leading-relaxed">
+          <p className="text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
             We are preparing new monetization opportunities for Zedvevo artists. Stay connected. More opportunities are coming soon.
           </p>
         </div>
@@ -4331,53 +4348,53 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           role="dialog"
           aria-modal="true"
           aria-label="Uploading release"
-          className="fixed inset-0 z-[90] bg-gradient-to-b from-[#041126] via-[#071B3A] to-[#0A2550] text-white flex items-center justify-center p-5 overflow-y-auto"
+          className="fixed inset-0 z-[90] zed-obsidian-backdrop text-white flex items-center justify-center p-5 overflow-y-auto"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-[#4B92FF]/30 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.75)] p-7 sm:p-8 text-center space-y-6">
+          <div className="w-full max-w-md rounded-3xl bg-[#11111A]/95 backdrop-blur-2xl border border-[#C8F900]/30 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.85)] p-7 sm:p-8 text-center space-y-6">
             <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
-              <div className="absolute inset-0 rounded-full border-4 border-[#4B92FF]/20" />
-              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#4B92FF] border-r-[#7AB3FF] animate-spin" />
-              <div className="w-16 h-16 rounded-full bg-[#236BCE]/30 border border-[#4B92FF]/45 flex items-center justify-center">
-                <UploadCloud className="w-8 h-8 text-[#7AB3FF]" />
+              <div className="absolute inset-0 rounded-full border-4 border-white/10" />
+              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#C8F900] border-r-[#D946EF] animate-spin" />
+              <div className="w-16 h-16 rounded-full bg-[#C8F900]/15 border border-[#C8F900]/40 flex items-center justify-center">
+                <UploadCloud className="w-8 h-8 text-[#C8F900]" />
               </div>
             </div>
             <div className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] font-bold">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAdmin ? 'Admin Free Upload Verified' : 'Payment Verified'}</span>
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                 Uploading Your {musicSubmitting ? 'Song' : 'Video'}...
               </h2>
-              <p className="text-sm font-semibold text-blue-100/90 truncate">
+              <p className="text-sm font-semibold text-zinc-200 truncate">
                 {musicSubmitting ? songTitle || 'Song Release' : videoTitle || 'Video Release'}
               </p>
               {(musicSubmitting ? verifiedSongProofRef.current?.paymentReference : verifiedVideoProofRef.current?.paymentReference) && (
-                <p className="text-[11px] font-mono text-blue-200/75 break-all">
+                <p className="text-[11px] font-mono text-zinc-400 break-all">
                   Ref: {musicSubmitting ? verifiedSongProofRef.current?.paymentReference : verifiedVideoProofRef.current?.paymentReference}
                 </p>
               )}
             </div>
-            <div className="rounded-2xl bg-[#041126]/65 border border-white/10 p-4 space-y-3 text-left">
+            <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 space-y-3 text-left">
               <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                <span className="text-blue-100 truncate">
+                <span className="text-zinc-200 truncate">
                   {musicSubmitting
                     ? musicStepLabel || 'Uploading song and cover artwork...'
                     : 'Uploading & publishing video...'}
                 </span>
-                <span className="text-[#7AB3FF] font-extrabold tabular-nums shrink-0">
+                <span className="text-[#C8F900] font-extrabold tabular-nums shrink-0">
                   {Math.max(4, Math.min(100, Math.round(musicSubmitting ? musicProgress : videoProgress)))}%
                 </span>
               </div>
               <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-[#236BCE] via-[#4B92FF] to-[#7AB3FF]"
+                  className="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-[#C8F900] via-[#D946EF] to-[#9333EA]"
                   style={{
                     width: `${Math.max(4, Math.min(100, Math.round(musicSubmitting ? musicProgress : videoProgress)))}%`,
                   }}
                 />
               </div>
-              <p className="text-[11px] text-blue-200/80 leading-relaxed">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
                 Please keep this page open until your upload finishes. Once complete, the app will automatically refresh so you can copy and share your link.
               </p>
             </div>
@@ -4404,19 +4421,19 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       {/* Live Profile Preview Modal */}
       {showProfilePreview && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="ios-sheet max-w-lg w-full overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#DCE6F2]">
-              <h4 className="font-display font-bold text-sm text-[#071B3A]">Profile Preview</h4>
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
+              <h4 className="font-display font-bold text-sm text-white">Profile Preview</h4>
               <button
                 type="button"
                 onClick={() => setShowProfilePreview(false)}
-                className="w-8 h-8 rounded-full bg-[#F5F7FA] flex items-center justify-center text-[#5A6B82]"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-300"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE] relative overflow-hidden">
+            <div className="h-32 zed-discover-gradient relative overflow-hidden">
               <SmartImage
                 src={coverProfilePreview || currentProfile.coverUrl || heroStudioImg}
                 fallbackSrc={heroStudioImg}
@@ -4424,9 +4441,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 fallbackType="banner"
                 className="absolute inset-0 w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/70 via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
             </div>
-            <div className="px-6 pb-6 -mt-10 space-y-3">
+            <div className="px-6 pb-6 -mt-10 space-y-3 relative">
               <div className="flex items-end gap-3">
                 {avatarPreview || currentProfile.avatarUrl ? (
                   <SmartImage
@@ -4434,27 +4451,27 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     alt={displayName}
                     fallbackType="avatar"
                     fallbackLabel={displayName}
-                    className="w-20 h-20 rounded-2xl object-cover ring-4 ring-white shadow-lg bg-white"
+                    className="w-20 h-20 rounded-2xl object-cover ring-4 ring-[#11111A] shadow-lg bg-[#151520]"
                   />
                 ) : (
-                  <div className="w-20 h-20 rounded-2xl bg-[#071B3A] text-white font-bold text-2xl flex items-center justify-center ring-4 ring-white shadow-lg">
+                  <div className="w-20 h-20 rounded-2xl bg-[#C8F900] text-[#05050A] font-extrabold text-2xl flex items-center justify-center ring-4 ring-[#11111A] shadow-lg">
                     {(displayName || 'Z').charAt(0).toUpperCase()}
                   </div>
                 )}
                 <div className="pb-1">
-                  <h3 className="font-display font-extrabold text-lg text-[#071B3A]">
+                  <h3 className="font-display font-extrabold text-lg text-white">
                     {displayName || currentProfile.displayName}
                   </h3>
-                  {username && <p className="text-xs font-semibold text-[#236BCE]">@{username.replace(/^@/, '')}</p>}
+                  {username && <p className="text-xs font-semibold text-[#C8F900]">@{username.replace(/^@/, '')}</p>}
                 </div>
               </div>
 
-              <div className="text-xs text-[#5A6B82] flex flex-wrap gap-3">
+              <div className="text-xs text-zinc-400 flex flex-wrap gap-3">
                 {genre && <span>{genre}</span>}
                 {(location || city || country) && <span>{location || [city, country].filter(Boolean).join(', ')}</span>}
               </div>
 
-              <p className="text-xs text-[#142238] bg-[#F5F7FA] p-3.5 rounded-2xl">
+              <p className="text-xs text-zinc-200 bg-[#151520] border border-white/10 p-3.5 rounded-2xl">
                 {bio || 'No biography entered yet.'}
               </p>
 
@@ -4462,7 +4479,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <button
                   type="button"
                   onClick={() => setShowProfilePreview(false)}
-                  className="px-4 py-2 rounded-xl bg-[#F5F7FA] text-[#071B3A] text-xs font-bold"
+                  className="px-4 py-2 rounded-full bg-white/10 border border-white/15 text-zinc-200 text-xs font-bold"
                 >
                   Back to Edit
                 </button>
@@ -4470,7 +4487,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   type="button"
                   disabled={profileSaving}
                   onClick={() => void handleSaveProfile()}
-                  className="px-5 py-2 rounded-xl bg-[#236BCE] text-white text-xs font-bold"
+                  className="px-5 py-2 rounded-full zed-btn-icon text-xs font-extrabold"
                 >
                   {profileSaving ? 'Saving...' : 'Confirm & Save'}
                 </button>
@@ -4482,77 +4499,77 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       {/* Edit Song Modal */}
       {editingTrack && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveTrackEdit}
             className="ios-sheet max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#236BCE]" /> Edit Release Details
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#C8F900]" /> Edit Release Details
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingTrack(null)}
-                className="text-xs font-bold text-[#5A6B82] hover:text-[#071B3A]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Title</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Title</label>
               <input
                 type="text"
                 required
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Genre</label>
                 <input
                   type="text"
                   value={editGenre}
                   onChange={(e) => setEditGenre(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featuring</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Featuring</label>
                 <input
                   type="text"
                   value={editFeaturing}
                   onChange={(e) => setEditFeaturing(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Producer</label>
                 <input
                   type="text"
                   value={editProducer}
                   onChange={(e) => setEditProducer(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Album</label>
                 {myAlbums.length > 0 ? (
                   <select
                     value={editAlbumId}
                     onChange={(e) => setEditAlbumId(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="">None</option>
+                    <option value="" className="bg-[#151520] text-white">None</option>
                     {myAlbums.map((a) => (
-                      <option key={a.id} value={a.id}>
+                      <option key={a.id} value={a.id} className="bg-[#151520] text-white">
                         {a.title}
                       </option>
                     ))}
@@ -4562,13 +4579,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     type="text"
                     value={editAlbumName}
                     onChange={(e) => setEditAlbumName(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 )}
               </div>
             </div>
 
-            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+            <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-xl p-3 text-center text-xs font-bold text-white cursor-pointer transition-colors">
               {editCoverFile ? editCoverFile.name : 'Replace Cover Artwork (Optional)'}
               <input
                 type="file"
@@ -4579,30 +4596,30 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </label>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Lyrics</label>
               <textarea
                 value={editLyrics}
                 onChange={(e) => setEditLyrics(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-24 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm h-24 resize-none text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editIsPublished}
                   onChange={(e) => setEditIsPublished(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Published in Zedvevo catalog
               </label>
-              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editDownloadPermitted}
                   onChange={(e) => setEditDownloadPermitted(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Allow branded MP3 downloads
               </label>
@@ -4611,7 +4628,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="submit"
               disabled={editSaving}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+              className="w-full zed-btn-icon font-extrabold py-3 rounded-full text-xs transition-colors"
             >
               {editSaving ? 'Saving Changes...' : 'Save Release Updates'}
             </button>
@@ -4621,51 +4638,51 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       {/* Edit Video Modal */}
       {editingVideo && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveVideoEdit}
             className="ios-sheet max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Video className="w-4 h-4 text-[#236BCE]" /> Edit Video Details &amp; Thumbnail
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Video className="w-4 h-4 text-[#C8F900]" /> Edit Video Details &amp; Thumbnail
               </h3>
               <button
                 type="button"
                 onClick={() => setEditingVideo(null)}
-                className="text-xs font-bold text-[#5A6B82] hover:text-[#071B3A]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Video Title</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Video Title</label>
               <input
                 type="text"
                 required
                 value={editVideoTitle}
                 onChange={(e) => setEditVideoTitle(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Category</label>
               <select
                 value={editVideoCategory}
                 onChange={(e) => setEditVideoCategory(e.target.value as VideoItem['category'])}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="music">Music Video</option>
-                <option value="live">Live Performance</option>
-                <option value="interview">Interview</option>
-                <option value="documentary">Documentary</option>
-                <option value="short">Short Video</option>
+                <option value="music" className="bg-[#151520] text-white">Music Video</option>
+                <option value="live" className="bg-[#151520] text-white">Live Performance</option>
+                <option value="interview" className="bg-[#151520] text-white">Interview</option>
+                <option value="documentary" className="bg-[#151520] text-white">Documentary</option>
+                <option value="short" className="bg-[#151520] text-white">Short Video</option>
               </select>
             </div>
 
-            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer space-y-2">
+            <label className="block bg-[#151520] border border-dashed border-white/15 hover:border-[#C8F900] rounded-xl p-3 text-center text-xs font-bold text-white cursor-pointer space-y-2 transition-colors">
               {editVideoThumbPreview ? (
                 <img
                   src={editVideoThumbPreview}
@@ -4699,20 +4716,20 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </label>
 
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Description</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Description</label>
               <textarea
                 value={editVideoDescription}
                 onChange={(e) => setEditVideoDescription(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-24 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm h-24 resize-none text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
               <input
                 type="checkbox"
                 checked={editVideoIsPublished}
                 onChange={(e) => setEditVideoIsPublished(e.target.checked)}
-                className="accent-[#236BCE]"
+                className="accent-[#C8F900]"
               />
               Published in Zedvevo Videos catalog
             </label>
@@ -4720,7 +4737,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <button
               type="submit"
               disabled={editVideoSaving}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+              className="w-full zed-btn-icon font-extrabold py-3 rounded-full text-xs transition-colors"
             >
               {editVideoSaving ? 'Optimizing Thumbnail & Saving...' : 'Save Video Updates'}
             </button>

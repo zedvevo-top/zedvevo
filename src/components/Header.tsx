@@ -177,10 +177,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-[#041126]/95 backdrop-blur-xl border-b border-[#236BCE]/30 shadow-[0_10px_32px_-12px_rgba(4,17,38,0.85)] text-white">
+      <header className="sticky top-0 z-40 bg-[#05050A]/92 backdrop-blur-2xl border-b border-white/10 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.9)] text-white">
         {adminSettings.announcementText && (
-          <div className="bg-[#071B3A] border-b border-[#236BCE]/25 text-blue-100 px-3 py-1 text-center text-[11px] font-medium flex items-center justify-center gap-2">
-            <Megaphone className="w-3 h-3 text-[#4B92FF] shrink-0" />
+          <div className="bg-[#11111A] border-b border-white/10 text-zinc-200 px-3 py-1 text-center text-[11px] font-medium flex items-center justify-center gap-2">
+            <Megaphone className="w-3 h-3 text-[#C8F900] shrink-0" />
             <span className="truncate">{adminSettings.announcementText}</span>
           </div>
         )}
@@ -192,7 +192,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setDrawerOpen(true)}
-              className="min-h-[42px] min-w-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center text-white transition-colors"
+              className="min-h-[42px] min-w-[42px] rounded-full bg-[#151520] hover:bg-[#1F1F2E] border border-white/10 flex items-center justify-center text-white transition-colors"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -212,11 +212,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setCustomLogoBroken(true)}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[#071B3A] ring-1 ring-[#4B92FF]/45 shadow-[0_0_14px_rgba(35,107,206,0.45)]"
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[#0B0718] ring-1 ring-[#D946EF]/50 shadow-[0_0_16px_rgba(168,85,247,0.45)]"
                   />
-                  <span className="hidden sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-                    {appName.slice(0, 3)}
-                    <span className="text-[#4B92FF]">{appName.slice(3)}</span>
+                  <span className="hidden sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap uppercase">
+                    {appName}
                   </span>
                 </>
               ) : !defaultLogoBroken ? (
@@ -226,20 +225,19 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   loading="eager"
                   decoding="async"
                   onError={() => setDefaultLogoBroken(true)}
-                  className="h-8 sm:h-9 w-auto object-contain shrink-0 drop-shadow-[0_0_12px_rgba(35,107,206,0.45)]"
+                  className="h-8 sm:h-9 w-auto object-contain shrink-0 drop-shadow-[0_0_12px_rgba(168,85,247,0.45)]"
                 />
               ) : (
                 <div className="flex items-center gap-2 shrink-0">
                   <img
-                    src="/assets/zedvevo-icon-192.png"
+                    src="/assets/zedvevo-icon.svg"
                     alt={appName}
                     loading="eager"
                     decoding="async"
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain ring-1 ring-[#4B92FF]/45"
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain ring-1 ring-[#D946EF]/50"
                   />
-                  <span className="hidden sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-                    {appName.slice(0, 3)}
-                    <span className="text-[#4B92FF]">{appName.slice(3)}</span>
+                  <span className="hidden sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap uppercase">
+                    {appName}
                   </span>
                 </div>
               )}
@@ -255,13 +253,15 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
                     active
-                      ? 'bg-[#236BCE]/25 text-white border border-[#4B92FF]/45 shadow-[0_0_16px_rgba(35,107,206,0.35)]'
-                      : 'text-blue-100/75 hover:text-white hover:bg-white/[0.07] border border-transparent'
+                      ? 'zed-btn-icon text-white'
+                      : 'text-[#A1A1B5] hover:text-white hover:bg-white/[0.08] border border-transparent'
                   }`}
                 >
-                  {item.id === 'upload' && <Upload className="w-3.5 h-3.5 text-[#6BA8FF]" />}
+                  {item.id === 'upload' && (
+                    <Upload className={`w-3.5 h-3.5 ${active ? 'text-[#FDE047]' : 'text-[#FACC15]'}`} />
+                  )}
                   <span>{item.label}</span>
                 </button>
               );
@@ -272,13 +272,13 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
           <div ref={searchBoxRef} className="relative flex-1 max-w-md min-w-0">
             <form
               onSubmit={handleSearchSubmit}
-              className={`flex items-center gap-2 rounded-full px-3 sm:px-4 h-10 bg-[#0A2044]/90 border transition-all ${
+              className={`flex items-center gap-2 rounded-full px-3 sm:px-4 h-10 bg-[#151520] border transition-all ${
                 searchFocused
-                  ? 'border-[#4B92FF] shadow-[0_0_20px_rgba(35,107,206,0.4)]'
-                  : 'border-[#236BCE]/35 hover:border-[#4B92FF]/60'
+                  ? 'border-[#C8F900] shadow-[0_0_18px_rgba(200,249,0,0.22)]'
+                  : 'border-white/10 hover:border-white/25'
               }`}
             >
-              <Search className="w-4 h-4 text-[#7AB3FF] shrink-0" />
+              <Search className="w-4 h-4 text-[#C8F900] shrink-0" />
               <input
                 type="text"
                 value={searchValue}
@@ -304,10 +304,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
             </form>
 
             {searchFocused && q.length >= 2 && instantResults && (
-              <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#071B3A]/98 backdrop-blur-2xl border border-[#236BCE]/45 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.75)] p-2 z-50 max-h-[70vh] overflow-y-auto">
+              <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#11111A]/98 backdrop-blur-2xl border border-white/15 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.85)] p-2 z-50 max-h-[70vh] overflow-y-auto">
                 {loadingYouTubeDiscover && (
-                  <div className="flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-blue-200">
-                    <Loader2 className="w-3.5 h-3.5 text-[#4B92FF] animate-spin shrink-0" />
+                  <div className="flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-zinc-300">
+                    <Loader2 className="w-3.5 h-3.5 text-[#C8F900] animate-spin shrink-0" />
                     <span>Fetching live results &amp; suggestions...</span>
                   </div>
                 )}
@@ -330,9 +330,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate">{track.title}</p>
-                      <p className="text-[11px] text-blue-200/75 truncate">Song · {track.artistName}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">Song · {track.artistName}</p>
                     </div>
-                    <Play className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />
+                    <Play className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
                   </button>
                 ))}
 
@@ -356,9 +356,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate">{vid.title}</p>
-                      <p className="text-[11px] text-blue-200/75 truncate">Video · {vid.channelName || vid.artistName}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">Video · {vid.channelName || vid.artistName}</p>
                     </div>
-                    <Video className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />
+                    <Video className="w-3.5 h-3.5 text-[#D946EF] shrink-0" />
                   </button>
                 ))}
 
@@ -382,9 +382,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate">{vid.title}</p>
-                      <p className="text-[11px] text-blue-200/75 truncate">YouTube · {vid.channelTitle}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">YouTube · {vid.channelTitle}</p>
                     </div>
-                    <Play className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />
+                    <Play className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
                   </button>
                 ))}
 
@@ -410,7 +410,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         <span>{artist.displayName}</span>
                         {artist.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                       </p>
-                      <p className="text-[11px] text-blue-200/75 truncate">Artist · {formatFollowersMetric(artist.followersCount)}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">Artist · {formatFollowersMetric(artist.followersCount)}</p>
                     </div>
                   </button>
                 ))}
@@ -420,7 +420,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   instantResults.matchedCatalogVideos.length === 0 &&
                   instantResults.matchedYtVideos.length === 0 &&
                   instantResults.matchedArtists.length === 0 && (
-                    <p className="px-3 py-2 text-[11px] text-blue-200/70">
+                    <p className="px-3 py-2 text-[11px] text-zinc-400">
                       No instant matches yet — tap below to search all results.
                     </p>
                   )}
@@ -436,7 +436,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     }
                     onOpenSearch(cleaned);
                   }}
-                  className="w-full mt-1 flex items-center justify-between px-3 py-2 rounded-xl bg-[#236BCE]/25 hover:bg-[#236BCE]/40 text-xs font-bold text-blue-100 transition-colors"
+                  className="w-full mt-1 flex items-center justify-between px-3 py-2 rounded-xl zed-btn-icon text-xs font-extrabold transition-colors"
                 >
                   <span className="truncate">Search all results for “{searchValue.trim()}”</span>
                   <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -445,8 +445,17 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
             )}
           </div>
 
-          {/* Right: Share Page + Notifications + Profile */}
+          {/* Right: Favourites + Share Page + Notifications + Profile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Favourites and Library"
+              title="Saved & Favourites"
+              onClick={() => setActiveTab('library')}
+              className="hidden sm:flex min-h-[42px] min-w-[42px] rounded-full bg-[#151520] hover:bg-[#1F1F2E] border border-white/10 text-white items-center justify-center transition-colors"
+            >
+              <Heart className="w-4 h-4" />
+            </button>
             <button
               type="button"
               aria-label="Share this page link"
@@ -470,9 +479,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   // ignore clipboard restrictions
                 }
               }}
-              className="min-h-[42px] px-2.5 sm:px-3 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
+              className="min-h-[42px] px-2.5 sm:px-3 rounded-full bg-[#151520] hover:bg-[#1F1F2E] border border-white/10 text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
             >
-              {pageShareCopied ? <Check className="w-4 h-4 text-emerald-300" /> : <Share2 className="w-4 h-4" />}
+              {pageShareCopied ? <Check className="w-4 h-4 text-[#C8F900]" /> : <Share2 className="w-4 h-4" />}
               <span className="hidden md:inline">{pageShareCopied ? 'Copied' : 'Share'}</span>
             </button>
 
@@ -484,27 +493,27 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   setShowNotifications((prev) => !prev);
                   setShowProfileMenu(false);
                 }}
-                className="relative min-h-[42px] min-w-[42px] rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 text-white flex items-center justify-center transition-colors"
+                className="relative min-h-[42px] min-w-[42px] rounded-full bg-[#151520] hover:bg-[#1F1F2E] border border-white/10 text-white flex items-center justify-center transition-colors"
               >
                 <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-[#EF4444] text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-[#041126] tabular-nums">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-[#C8F900] text-[#05050A] text-[10px] font-extrabold rounded-full flex items-center justify-center border-2 border-[#05050A] tabular-nums">
                     {unreadCount}
                   </span>
                 )}
               </button>
 
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-[#071B3A]/98 backdrop-blur-2xl border border-[#236BCE]/40 shadow-2xl py-3 z-50 text-white">
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11111A]/98 backdrop-blur-2xl border border-white/15 shadow-2xl py-3 z-50 text-white">
                   <div className="px-4 pb-2 border-b border-white/10 flex items-center justify-between gap-2">
                     <h3 className="font-bold text-sm">Notifications</h3>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-[#6BA8FF] font-semibold tabular-nums">{unreadCount} unread</span>
+                      <span className="text-xs text-[#C8F900] font-semibold tabular-nums">{unreadCount} unread</span>
                       {unreadCount > 0 && (
                         <button
                           type="button"
                           onClick={() => void markAllNotificationsRead()}
-                          className="text-[11px] font-bold text-blue-200 hover:text-white underline"
+                          className="text-[11px] font-bold text-zinc-300 hover:text-white underline"
                         >
                           Mark all read
                         </button>
@@ -514,33 +523,33 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   <div className="max-h-72 overflow-y-auto divide-y divide-white/10">
                     {!firebaseUser ? (
                       <div className="p-4 text-center space-y-2.5">
-                        <p className="text-xs text-blue-200/80">Sign in to view release alerts and activity notifications.</p>
+                        <p className="text-xs text-zinc-400">Sign in to view release alerts and activity notifications.</p>
                         <button
                           type="button"
                           onClick={() => {
                             setShowNotifications(false);
                             openAuthModal('login');
                           }}
-                          className="px-4 py-2 rounded-xl bg-[#236BCE] text-white text-xs font-bold"
+                          className="px-4 py-2 rounded-full zed-btn-icon text-xs font-extrabold"
                         >
                           Sign In
                         </button>
                       </div>
                     ) : notifications.length === 0 ? (
-                      <p className="text-center py-6 text-xs text-blue-200/70">No notifications yet</p>
+                      <p className="text-center py-6 text-xs text-zinc-400">No notifications yet</p>
                     ) : (
                       notifications.map((n) => (
                         <button
                           key={n.id}
                           type="button"
                           onClick={() => void markNotificationRead(n.id)}
-                          className={`w-full text-left p-3 hover:bg-white/10 transition-colors ${!n.read ? 'bg-[#236BCE]/15' : ''}`}
+                          className={`w-full text-left p-3 hover:bg-white/10 transition-colors ${!n.read ? 'bg-[#C8F900]/10' : ''}`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-0.5">
                             <span className="font-semibold text-xs text-white truncate">{n.title}</span>
-                            {!n.read && <span className="text-[10px] font-semibold text-[#6BA8FF] shrink-0">New</span>}
+                            {!n.read && <span className="text-[10px] font-semibold text-[#C8F900] shrink-0">New</span>}
                           </div>
-                          <p className="text-xs text-blue-200/80 line-clamp-2">{n.message}</p>
+                          <p className="text-xs text-zinc-400 line-clamp-2">{n.message}</p>
                         </button>
                       ))
                     )}
@@ -559,7 +568,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       setShowProfileMenu((prev) => !prev);
                       setShowNotifications(false);
                     }}
-                    className="flex items-center gap-2 p-0.5 rounded-full ring-2 ring-[#236BCE]/75 hover:ring-[#4B92FF] transition-all shadow-[0_0_16px_rgba(35,107,206,0.45)]"
+                    className="flex items-center gap-2 p-0.5 rounded-full ring-2 ring-[#C8F900]/70 hover:ring-[#C8F900] transition-all shadow-[0_0_16px_rgba(200,249,0,0.28)]"
                   >
                     <SmartImage
                       src={currentProfile.avatarUrl}
@@ -571,16 +580,16 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   </button>
 
                   {showProfileMenu && (
-                    <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-[#071B3A]/98 backdrop-blur-2xl border border-[#236BCE]/40 shadow-2xl py-2 z-50 text-white">
+                    <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-[#11111A]/98 backdrop-blur-2xl border border-white/15 shadow-2xl py-2 z-50 text-white">
                       <div className="px-4 py-2.5 border-b border-white/10">
                         <p className="font-bold text-sm text-white flex items-center gap-1.5 truncate">
                           {currentProfile.displayName}
                           {currentProfile.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
                         {firebaseUser?.email && (
-                          <p className="text-xs text-blue-200/75 truncate">{firebaseUser.email}</p>
+                          <p className="text-xs text-zinc-400 truncate">{firebaseUser.email}</p>
                         )}
-                        <p className="text-[11px] font-semibold text-[#6BA8FF] mt-1">
+                        <p className="text-[11px] font-semibold text-[#C8F900] mt-1">
                           {isAdmin
                             ? 'Verified Member'
                             : currentProfile.role === 'label'
@@ -599,53 +608,53 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         <button
                           type="button"
                           onClick={() => navigateTo('artist_dashboard')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <Crown className="w-4 h-4 text-[#4B92FF]" /> Artist & Creator Studio
+                          <Crown className="w-4 h-4 text-[#C8F900]" /> Artist & Creator Studio
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateTo('routenote')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-[#93C5FD] hover:bg-[#236BCE]/25 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-[#E879F9] hover:bg-purple-500/20 flex items-center gap-2.5"
                         >
-                          <Disc3 className="w-4 h-4 text-[#6BA8FF]" /> Music Distribution
+                          <Disc3 className="w-4 h-4 text-[#D946EF]" /> Music Distribution
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateTo('videos')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <Video className="w-4 h-4 text-[#4B92FF]" /> Zedvevo Video Player
+                          <Video className="w-4 h-4 text-[#C8F900]" /> Zedvevo Video Player
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateTo('upload')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <Upload className="w-4 h-4 text-[#4B92FF]" /> {navLabels.upload || 'Upload'} Music &amp; Videos
+                          <Upload className="w-4 h-4 text-[#C8F900]" /> {navLabels.upload || 'Upload'} Music &amp; Videos
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateTo('awards')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <Trophy className="w-4 h-4 text-[#4B92FF]" /> {navLabels.awards || 'Local Awards'}
+                          <Trophy className="w-4 h-4 text-[#C8F900]" /> {navLabels.awards || 'Local Awards'}
                         </button>
                         {isAdmin && (
                           <button
                             type="button"
                             onClick={() => navigateTo('admin_dashboard')}
-                            className="w-full text-left px-4 py-2.5 text-xs font-bold text-white bg-[#236BCE]/25 hover:bg-[#236BCE]/40 flex items-center gap-2.5"
+                            className="w-full text-left px-4 py-2.5 text-xs font-bold zed-btn-gold flex items-center gap-2.5"
                           >
-                            <Shield className="w-4 h-4 text-[#6BA8FF]" /> Admin Control Panel
+                            <Shield className="w-4 h-4 text-[#190830]" /> Admin Control Panel
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => navigateTo('profile')}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <User className="w-4 h-4 text-blue-200" /> {navLabels.profile || 'Profile'} & Account
+                          <User className="w-4 h-4 text-zinc-300" /> {navLabels.profile || 'Profile'} & Account
                         </button>
                         <button
                           type="button"
@@ -653,9 +662,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                             setShowProfileMenu(false);
                             window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'));
                           }}
-                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-rose-100 hover:bg-rose-500/25 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-500/20 flex items-center gap-2.5"
                         >
-                          <Heart className="w-4 h-4 text-rose-300 fill-rose-300/60" /> Contribute
+                          <Heart className="w-4 h-4 text-rose-400 fill-rose-400/60" /> Contribute
                         </button>
                         <div className="border-t border-white/10 my-1" />
                         <button
@@ -664,7 +673,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                             void signOutUser();
                             setShowProfileMenu(false);
                           }}
-                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-200 hover:text-white hover:bg-white/10 flex items-center gap-2.5"
+                          className="w-full text-left px-4 py-2.5 text-xs font-semibold text-zinc-400 hover:text-white hover:bg-white/10 flex items-center gap-2.5"
                         >
                           <LogOut className="w-4 h-4" /> Sign Out
                         </button>
@@ -677,9 +686,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   type="button"
                   aria-label="User account"
                   onClick={() => openAuthModal('login')}
-                  className="min-h-[42px] px-2.5 sm:px-3.5 rounded-full bg-[#236BCE] hover:bg-[#1D5EC2] text-white font-bold text-xs flex items-center gap-1.5 shadow-[0_0_18px_rgba(35,107,206,0.55)] whitespace-nowrap shrink-0 transition-colors"
+                  className="min-h-[42px] px-3 sm:px-4 rounded-full zed-btn-icon font-extrabold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
                 >
-                  <User className="w-4 h-4" />
+                  <User className="w-4 h-4 text-[#FDE047]" />
                   <span className="hidden sm:inline">Sign In</span>
                 </button>
               )}
@@ -692,10 +701,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-[#020A17]/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             onClick={() => setDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-gradient-to-b from-[#041126] via-[#071B3A] to-[#0B234A] border-r border-[#236BCE]/35 text-white flex flex-col justify-between p-4 shadow-2xl overflow-y-auto">
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-gradient-to-b from-[#090711] via-[#05050A] to-[#0D0916] border-r border-white/12 text-white flex flex-col justify-between p-4 shadow-2xl overflow-y-auto">
             <div className="space-y-5">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -707,11 +716,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         alt={appName}
                         referrerPolicy="no-referrer"
                         onError={() => setCustomLogoBroken(true)}
-                        className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45"
+                        className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#D946EF]/50"
                       />
-                      <span className="font-display text-lg font-extrabold tracking-tight">
-                        {appName.slice(0, 3)}
-                        <span className="text-[#4B92FF]">{appName.slice(3)}</span>
+                      <span className="font-display text-lg font-extrabold tracking-tight uppercase">
+                        {appName}
                       </span>
                     </>
                   ) : (
@@ -726,7 +734,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   type="button"
                   aria-label="Close menu"
                   onClick={() => setDrawerOpen(false)}
-                  className="min-h-[40px] min-w-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -741,10 +749,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       key={item.id}
                       type="button"
                       onClick={() => navigateTo(item.id)}
-                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-all ${
+                      className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-all ${
                         active
-                          ? 'bg-[#236BCE] text-white shadow-[0_0_16px_rgba(35,107,206,0.45)]'
-                          : 'text-blue-100/80 hover:text-white hover:bg-white/10'
+                          ? 'zed-btn-icon text-white'
+                          : 'text-zinc-300 hover:text-white hover:bg-white/10'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -758,47 +766,47 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                 <button
                   type="button"
                   onClick={() => navigateTo('artist_dashboard')}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-colors ${
                     activeTab === 'artist_dashboard'
-                      ? 'bg-[#236BCE] text-white'
-                      : 'text-blue-100/85 hover:bg-white/10'
+                      ? 'zed-btn-icon text-white'
+                      : 'text-zinc-200 hover:bg-white/10'
                   }`}
                 >
-                  <Crown className="w-4 h-4 text-[#6BA8FF]" />
+                  <Crown className={`w-4 h-4 ${activeTab === 'artist_dashboard' ? 'text-[#FDE047]' : 'text-[#FACC15]'}`} />
                   <span>Artist & Creator Studio</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateTo('routenote')}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-colors ${
                     activeTab === 'routenote'
-                      ? 'bg-[#236BCE] text-white shadow-[0_0_16px_rgba(35,107,206,0.45)]'
-                      : 'bg-[#236BCE]/15 text-[#B6D4FF] hover:bg-[#236BCE]/30'
+                      ? 'zed-btn-icon text-white'
+                      : 'bg-purple-500/15 text-[#E879F9] hover:bg-purple-500/25'
                   }`}
                 >
-                  <Disc3 className="w-4 h-4 text-[#6BA8FF]" />
+                  <Disc3 className={`w-4 h-4 ${activeTab === 'routenote' ? 'text-[#FDE047]' : 'text-[#D946EF]'}`} />
                   <span>Music Distribution</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateTo('profile')}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
-                    activeTab === 'profile' ? 'bg-[#236BCE] text-white' : 'text-blue-100/85 hover:bg-white/10'
+                  className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-colors ${
+                    activeTab === 'profile' ? 'zed-btn-icon text-white' : 'text-zinc-200 hover:bg-white/10'
                   }`}
                 >
-                  <User className="w-4 h-4 text-blue-200" />
+                  <User className="w-4 h-4" />
                   <span>Profile & Account</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateTo('contribute')}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-colors ${
                     activeTab === 'contribute'
                       ? 'bg-rose-600 text-white'
-                      : 'bg-rose-500/20 text-rose-100 hover:bg-rose-500/35'
+                      : 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                   }`}
                 >
                   <Heart className="w-4 h-4 text-rose-300 fill-rose-300/70" />
@@ -809,13 +817,13 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   <button
                     type="button"
                     onClick={() => navigateTo('admin_dashboard')}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                    className={`w-full text-left px-3.5 py-2.5 rounded-full text-xs font-bold flex items-center gap-3 transition-colors ${
                       activeTab === 'admin_dashboard'
-                        ? 'bg-[#236BCE] text-white'
-                        : 'bg-[#236BCE]/20 text-white hover:bg-[#236BCE]/35'
+                        ? 'zed-btn-gold'
+                        : 'bg-[#FACC15]/15 text-[#FDE047] hover:bg-[#FACC15]/25'
                     }`}
                   >
-                    <Shield className="w-4 h-4 text-[#6BA8FF]" />
+                    <Shield className="w-4 h-4" />
                     <span>Admin Control Panel</span>
                   </button>
                 )}
@@ -830,7 +838,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     void signOutUser();
                     setDrawerOpen(false);
                   }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-center gap-2"
+                  className="w-full px-3.5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-center gap-2"
                 >
                   <LogOut className="w-4 h-4" /> Sign Out
                 </button>
@@ -842,7 +850,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       setDrawerOpen(false);
                       openAuthModal('login');
                     }}
-                    className="px-3 py-2.5 rounded-xl bg-[#236BCE] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                    className="px-3 py-2.5 rounded-full zed-btn-icon text-xs font-extrabold flex items-center justify-center gap-1.5"
                   >
                     <LogIn className="w-3.5 h-3.5" /> Sign In
                   </button>
@@ -852,7 +860,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       setDrawerOpen(false);
                       openAuthModal('register');
                     }}
-                    className="px-3 py-2.5 rounded-xl bg-white/10 text-white text-xs font-bold"
+                    className="px-3 py-2.5 rounded-full bg-white/10 text-white text-xs font-bold"
                   >
                     Join
                   </button>

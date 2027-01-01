@@ -453,8 +453,8 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
   if (!isAdmin) {
     return (
-      <div className="ios-card p-5 border border-rose-200 bg-rose-50 text-rose-900 text-xs font-semibold flex items-center gap-2">
-        <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
+      <div className="ios-card p-5 border border-rose-400/35 bg-rose-500/15 text-rose-200 text-xs font-semibold flex items-center gap-2">
+        <AlertCircle className="w-4 h-4 shrink-0 text-rose-300" />
         <span>Administrator privileges are required to view Adsterra Publisher financial reports.</span>
       </div>
     );
@@ -469,28 +469,28 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
   const statusBadge =
     connectionStatus === 'connected'
-      ? { label: `Connected · Pub #${pubId}`, cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+      ? { label: `Connected · Pub #${pubId}`, cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35' }
       : connectionStatus === 'failed'
-        ? { label: `Failed · Pub #${pubId}`, cls: 'bg-rose-50 text-rose-800 border-rose-200' }
-        : { label: `Not Configured · Pub #${pubId}`, cls: 'bg-amber-50 text-amber-900 border-amber-200' };
+        ? { label: `Failed · Pub #${pubId}`, cls: 'bg-rose-500/20 text-rose-300 border-rose-400/35' }
+        : { label: `Not Configured · Pub #${pubId}`, cls: 'bg-amber-500/20 text-amber-300 border-amber-400/35' };
 
   return (
-    <div className="ios-card p-4 sm:p-6 space-y-5 border border-[#D4E1F0]">
+    <div className="ios-card p-4 sm:p-6 space-y-5 border border-white/10">
       {/* Header & Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-[#DCE6F2] pb-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <DollarSign className="w-4 h-4 text-[#236BCE] shrink-0" />
-            <h3 className="font-display font-extrabold text-base sm:text-lg text-[#071B3A]">
+            <DollarSign className="w-4 h-4 text-[#C8F900] shrink-0" />
+            <h3 className="font-display font-extrabold text-base sm:text-lg text-white">
               Adsterra Publisher Financial Dashboard
             </h3>
             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${statusBadge.cls}`}>
               {statusBadge.label}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#334155]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1 tabular-nums">
-              <Clock className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
+              <Clock className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
               {data?.lastSyncedAt
                 ? `Last synced ${new Date(data.lastSyncedAt).toLocaleString()}`
                 : 'Awaiting first API sync'}
@@ -499,7 +499,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <button
               type="button"
               onClick={() => setAutoSyncEnabled((prev) => !prev)}
-              className="text-xs font-bold text-[#1D5EC2] hover:underline"
+              className="text-xs font-bold text-[#C8F900] hover:underline"
             >
               Auto-Sync (60s): {autoSyncEnabled ? 'Live' : 'Paused'}
             </button>
@@ -512,11 +512,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               value={selectedDomainId ?? ''}
               onChange={(e) => setSelectedDomainId(e.target.value ? Number(e.target.value) : null)}
               aria-label="Filter Adsterra website"
-              className="min-h-[40px] bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+              className="min-h-[40px] bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
             >
-              <option value="">All Websites (Pub #{pubId})</option>
+              <option value="" className="bg-[#151520] text-white">All Websites (Pub #{pubId})</option>
               {data.availableDomains.map((d) => (
-                <option key={d.id} value={d.id}>
+                <option key={d.id} value={d.id} className="bg-[#151520] text-white">
                   {d.title}
                 </option>
               ))}
@@ -533,7 +533,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                 end: finishDate,
               })
             }
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             {refreshing ? 'Syncing...' : 'Refresh Now'}
@@ -542,16 +542,16 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             type="button"
             disabled={!connected}
             onClick={handleExportCsv}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCE8FA] disabled:opacity-50 text-[#071B3A] text-xs font-bold border border-[#C7DAF7] transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white text-xs font-bold border border-white/15 transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5 text-[#236BCE]" />
+            <Download className="w-3.5 h-3.5 text-[#C8F900]" />
             Export CSV
           </button>
           {onOpenAdsTab && !compact && (
             <button
               type="button"
               onClick={onOpenAdsTab}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F5F7FA] text-[#1D5EC2] text-xs font-bold border border-[#C7DAF7] transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#151520] hover:bg-white/10 text-[#C8F900] text-xs font-bold border border-white/15 transition-colors whitespace-nowrap shrink-0"
             >
               Adsterra Integration Settings
             </button>
@@ -560,9 +560,9 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
       </div>
 
       {/* Date Range Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#0B0B12] border border-white/10 rounded-2xl p-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Calendar className="w-3.5 h-3.5 text-[#236BCE] mr-1 shrink-0" />
+          <Calendar className="w-3.5 h-3.5 text-[#C8F900] mr-1 shrink-0" />
           {(
             [
               { id: 'today', label: 'Today' },
@@ -579,10 +579,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               key={item.id}
               type="button"
               onClick={() => applyPreset(item.id)}
-              className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors whitespace-nowrap ${
                 preset === item.id
-                  ? 'bg-[#071B3A] text-white'
-                  : 'bg-white text-[#334155] border border-[#C6D6EA] hover:bg-[#EDF3FC]'
+                  ? 'bg-[#C8F900] text-[#05050A] font-extrabold'
+                  : 'bg-[#151520] text-zinc-300 border border-white/15 hover:bg-white/10'
               }`}
             >
               {item.label}
@@ -600,9 +600,9 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               setStartDate(e.target.value);
             }}
             aria-label="Start date"
-            className="min-h-[36px] bg-white border border-[#C6D6EA] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#071B3A]"
+            className="min-h-[36px] bg-[#151520] border border-white/15 rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
           />
-          <span className="text-[#475569] font-semibold">to</span>
+          <span className="text-zinc-400 font-semibold">to</span>
           <input
             type="date"
             value={finishDate}
@@ -613,7 +613,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               setFinishDate(e.target.value);
             }}
             aria-label="Finish date"
-            className="min-h-[36px] bg-white border border-[#C6D6EA] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#071B3A]"
+            className="min-h-[36px] bg-[#151520] border border-white/15 rounded-lg px-2.5 py-1 text-xs font-semibold text-white"
           />
         </div>
       </div>
@@ -621,13 +621,13 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
       {!configured && !loading && (
         <form
           onSubmit={(e) => void handleQuickConnectAdsterra(e)}
-          className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-3"
+          className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-100 text-xs space-y-3"
         >
           <div className="flex items-start gap-2.5">
-            <KeyRound className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <KeyRound className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-bold">One-Time Connect: Adsterra Live Earnings API</p>
-              <p className="text-amber-900 leading-relaxed">
+              <p className="font-bold text-white">One-Time Connect: Adsterra Live Earnings API</p>
+              <p className="text-amber-200 leading-relaxed">
                 Paste your Adsterra Publisher API v3 token once below. It is encrypted on the server and streams live earnings every 60 seconds automatically — no demo or fake figures.
               </p>
             </div>
@@ -641,13 +641,13 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="Paste Adsterra Publisher API v3 token (X-API-Key)"
-                className="w-full min-h-[38px] bg-white border border-amber-300 rounded-xl pl-3 pr-9 py-2 text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                className="w-full min-h-[38px] bg-[#151520] border border-amber-400/40 rounded-xl pl-3 pr-9 py-2 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <button
                 type="button"
                 onClick={() => setShowQuickToken((v) => !v)}
                 aria-label={showQuickToken ? 'Hide token' : 'Show token'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-amber-800 hover:text-[#071B3A]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
               >
                 {showQuickToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
@@ -658,30 +658,30 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               onChange={(e) => setQuickPubIdInput(e.target.value)}
               placeholder="Publisher ID"
               aria-label="Adsterra Publisher ID"
-              className="min-h-[38px] bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              className="min-h-[38px] bg-[#151520] border border-amber-400/40 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="submit"
               disabled={connectingQuick || quickTokenInput.trim().length < 8}
-              className="min-h-[38px] px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
+              className="min-h-[38px] px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-50 text-[#05050A] text-xs font-extrabold whitespace-nowrap cursor-pointer"
             >
               {connectingQuick ? 'Connecting...' : 'Connect Live Earnings'}
             </button>
           </div>
           {quickConnectErr && (
-            <p className="text-rose-800 font-semibold">{quickConnectErr}</p>
+            <p className="text-rose-300 font-semibold">{quickConnectErr}</p>
           )}
         </form>
       )}
       {quickConnectMsg && (
-        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+        <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-semibold">
           {quickConnectMsg}
         </div>
       )}
 
       {error && configured && (
-        <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-semibold">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
+        <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-semibold">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
           <span>{error}</span>
         </div>
       )}
@@ -689,107 +689,107 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
       {loading && !data ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 animate-pulse">
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <div key={i} className="h-24 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2]" />
+            <div key={i} className="h-24 rounded-2xl bg-[#151520] border border-white/10" />
           ))}
         </div>
       ) : (
         <>
           {/* Section 1: Reported Earnings Financial Overview */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-2xl bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white p-4 space-y-1 shadow-sm">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#93C5FD]">
+            <div className="rounded-2xl zed-discover-gradient text-white p-4 space-y-1 shadow-sm border border-[#D946EF]/35">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#F0ABFC]">
                 Total Lifetime Earnings (Reported)
               </p>
               <p className="text-xl sm:text-2xl font-extrabold font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.estimatedTotalEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-blue-100 tabular-nums">
+              <p className="text-[11px] text-white/85 tabular-nums">
                 {connected
                   ? `Since ${data?.summary?.lifetimeRangeStart || 'API history'} · ${(data?.summary?.lifetimeImpressions || 0).toLocaleString()} impr`
                   : 'Connect Adsterra API'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#EDF3FC] border border-[#B9D2F5] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#1D5EC2]">Today&apos;s Earnings</p>
-              <p className="text-xl sm:text-2xl font-extrabold text-[#071B3A] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#C8F900]/10 border border-[#C8F900]/35 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#C8F900]">Today&apos;s Earnings</p>
+              <p className="text-xl sm:text-2xl font-extrabold text-white font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.todayEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#334155] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? `${(data?.summary?.todayImpressions || 0).toLocaleString()} impr · ${data?.summary?.todayClicks || 0} clicks`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#F5F7FA] border border-[#C6D6EA] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Yesterday&apos;s Earnings</p>
-              <p className="text-xl sm:text-2xl font-extrabold text-[#071B3A] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-400">Yesterday&apos;s Earnings</p>
+              <p className="text-xl sm:text-2xl font-extrabold text-white font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.yesterdayEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#475569] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? `${(data?.summary?.yesterdayImpressions || 0).toLocaleString()} impr · ${data?.summary?.yesterdayClicks || 0} clicks`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#F5F7FA] border border-[#C6D6EA] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Last 7 Days</p>
-              <p className="text-xl sm:text-2xl font-extrabold text-[#1D5EC2] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-400">Last 7 Days</p>
+              <p className="text-xl sm:text-2xl font-extrabold text-[#C8F900] font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.last7DaysEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#475569] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? `CPM $${(data?.summary?.last7DaysCpm || 0).toFixed(3)} · CTR ${(data?.summary?.last7DaysCtr || 0).toFixed(2)}%`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Last 30 Days</p>
-              <p className="text-xl font-extrabold text-[#071B3A] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#0B0B12] border border-white/10 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-400">Last 30 Days</p>
+              <p className="text-xl font-extrabold text-white font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.last30DaysEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#475569] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? `${(data?.summary?.last30DaysImpressions || 0).toLocaleString()} impr · ${(data?.summary?.last30DaysClicks || 0).toLocaleString()} clicks`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Current Month</p>
-              <p className="text-xl font-extrabold text-[#1D5EC2] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#0B0B12] border border-white/10 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-400">Current Month</p>
+              <p className="text-xl font-extrabold text-[#C8F900] font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.thisMonthEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#475569] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? monthDelta || `${(data?.summary?.thisMonthImpressions || 0).toLocaleString()} impr`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Previous Month</p>
-              <p className="text-xl font-extrabold text-[#071B3A] font-mono tabular-nums">
+            <div className="rounded-2xl bg-[#0B0B12] border border-white/10 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-400">Previous Month</p>
+              <p className="text-xl font-extrabold text-white font-mono tabular-nums">
                 {connected ? formatUsd(data?.summary?.lastMonthEarnings || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#475569] tabular-nums">
+              <p className="text-[11px] text-zinc-400 tabular-nums">
                 {connected
                   ? `${(data?.summary?.lastMonthImpressions || 0).toLocaleString()} impr · ${(data?.summary?.lastMonthClicks || 0).toLocaleString()} clicks`
                   : 'API unavailable'}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-[#EDF3FC] border border-[#B9D2F5] p-4 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#1D5EC2] flex items-center gap-1">
+            <div className="rounded-2xl bg-[#D946EF]/15 border border-[#D946EF]/35 p-4 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#F0ABFC] flex items-center gap-1">
                 <Globe className="w-3 h-3 shrink-0" /> Selected Range KPIs
               </p>
-              <p className="text-xl font-extrabold text-[#071B3A] font-mono tabular-nums">
+              <p className="text-xl font-extrabold text-white font-mono tabular-nums">
                 {connected ? formatUsd(data?.range?.revenue || 0) : 'Unavailable'}
               </p>
-              <p className="text-[11px] text-[#334155] tabular-nums">
+              <p className="text-[11px] text-zinc-300 tabular-nums">
                 {connected
                   ? `CPM $${(data?.range?.cpm || 0).toFixed(3)} · CTR ${(data?.range?.ctr || 0).toFixed(2)}%`
                   : `${startDate} → ${finishDate}`}
@@ -799,34 +799,34 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
           {/* Section 2: Publisher Statistics Aggregate Strip (Selected Range) */}
           {connected && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-[#151520] border border-white/10 rounded-2xl p-3.5">
               <div>
-                <p className="text-[11px] font-bold text-[#475569]">Total Revenue</p>
-                <p className="text-sm sm:text-base font-extrabold text-[#071B3A] font-mono tabular-nums">
+                <p className="text-[11px] font-bold text-zinc-400">Total Revenue</p>
+                <p className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
                   {formatUsd(data?.range?.revenue || 0)}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-bold text-[#475569]">Total Impressions</p>
-                <p className="text-sm sm:text-base font-extrabold text-[#071B3A] font-mono tabular-nums">
+                <p className="text-[11px] font-bold text-zinc-400">Total Impressions</p>
+                <p className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
                   {(data?.range?.impressions || 0).toLocaleString()}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-bold text-[#475569]">Total Clicks</p>
-                <p className="text-sm sm:text-base font-extrabold text-[#071B3A] font-mono tabular-nums">
+                <p className="text-[11px] font-bold text-zinc-400">Total Clicks</p>
+                <p className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
                   {(data?.range?.clicks || 0).toLocaleString()}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-bold text-[#475569]">CTR Rate</p>
-                <p className="text-sm sm:text-base font-extrabold text-[#071B3A] font-mono tabular-nums">
+                <p className="text-[11px] font-bold text-zinc-400">CTR Rate</p>
+                <p className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
                   {(data?.range?.ctr || 0).toFixed(2)}%
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-bold text-[#475569]">Effective CPM</p>
-                <p className="text-sm sm:text-base font-extrabold text-[#1D5EC2] font-mono tabular-nums">
+                <p className="text-[11px] font-bold text-zinc-400">Effective CPM</p>
+                <p className="text-sm sm:text-base font-extrabold text-[#C8F900] font-mono tabular-nums">
                   ${(data?.range?.cpm || 0).toFixed(3)}
                 </p>
               </div>
@@ -834,25 +834,25 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
           )}
 
           {/* Section 3: Actual Current Money & Adsterra Account Balance */}
-          <div className="rounded-2xl border border-[#B9D2F5] bg-white p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E6EEF8] pb-3.5">
+          <div className="rounded-2xl border border-white/15 bg-[#0B0B12] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Wallet className="w-4 h-4 text-[#236BCE]" />
-                  <h4 className="text-sm font-extrabold text-[#071B3A]">
+                  <Wallet className="w-4 h-4 text-[#C8F900]" />
+                  <h4 className="text-sm font-extrabold text-white">
                     Actual Current Money in Adsterra Account
                   </h4>
                   {data?.accountFinancials?.portalSnapshotConfigured ? (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
                       Portal Snapshot + Live API Active
                     </span>
                   ) : (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/35">
                       Sync Portal Balance Needed
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-[#334155] leading-relaxed">
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
                   {data?.accountFinancials?.note ||
                     'Adsterra Publisher API v3 exposes ad statistics (GET-only) without a live wallet endpoint. Save the current balance from your Adsterra Portal once to track your actual current money alongside real-time accrued API revenue.'}
                 </p>
@@ -865,7 +865,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                     setBalFeedback('');
                     setEditingBalance((v) => !v);
                   }}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[38px] px-3.5 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <DollarSign className="w-3.5 h-3.5" />
                   {editingBalance
@@ -878,7 +878,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                   href={portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <span>Open Adsterra Portal</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -887,29 +887,29 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             </div>
 
             {balFeedback && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+              <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-semibold">
                 {balFeedback}
               </div>
             )}
             {balError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-semibold">
                 {balError}
               </div>
             )}
 
             {editingBalance && (
-              <div className="rounded-xl bg-[#F5F8FE] border border-[#B9D2F5] p-4 space-y-3">
+              <div className="rounded-xl bg-[#151520] border border-white/15 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-extrabold text-[#071B3A]">
+                  <p className="text-xs font-extrabold text-white">
                     Sync Exact Balance from Adsterra Publishers Portal
                   </p>
-                  <span className="text-[11px] text-[#475569]">
+                  <span className="text-[11px] text-zinc-400">
                     Live API revenue earned after your As-Of date adds automatically.
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071B3A]">
+                    <label className="text-[11px] font-bold text-zinc-200">
                       Current Account Balance (USD) *
                     </label>
                     <input
@@ -919,11 +919,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       value={balInput}
                       onChange={(e) => setBalInput(e.target.value)}
                       placeholder="e.g. 124.50"
-                      className="w-full min-h-[38px] bg-white border border-[#94A3B8] rounded-lg px-3 py-1.5 text-xs font-mono text-[#071B3A]"
+                      className="w-full min-h-[38px] bg-[#0B0B12] border border-white/15 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071B3A]">
+                    <label className="text-[11px] font-bold text-zinc-200">
                       Balance As-Of Date
                     </label>
                     <input
@@ -931,11 +931,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       value={asOfInput}
                       max={formatIso(new Date())}
                       onChange={(e) => setAsOfInput(e.target.value)}
-                      className="w-full min-h-[38px] bg-white border border-[#94A3B8] rounded-lg px-3 py-1.5 text-xs font-semibold text-[#071B3A]"
+                      className="w-full min-h-[38px] bg-[#0B0B12] border border-white/15 rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071B3A]">
+                    <label className="text-[11px] font-bold text-zinc-200">
                       Pending Payouts (USD, Optional)
                     </label>
                     <input
@@ -945,11 +945,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       value={pendingInput}
                       onChange={(e) => setPendingInput(e.target.value)}
                       placeholder="e.g. 0.00"
-                      className="w-full min-h-[38px] bg-white border border-[#94A3B8] rounded-lg px-3 py-1.5 text-xs font-mono text-[#071B3A]"
+                      className="w-full min-h-[38px] bg-[#0B0B12] border border-white/15 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071B3A]">
+                    <label className="text-[11px] font-bold text-zinc-200">
                       Paid Withdrawals Total (USD, Optional)
                     </label>
                     <input
@@ -959,7 +959,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       value={paidInput}
                       onChange={(e) => setPaidInput(e.target.value)}
                       placeholder="e.g. 250.00"
-                      className="w-full min-h-[38px] bg-white border border-[#94A3B8] rounded-lg px-3 py-1.5 text-xs font-mono text-[#071B3A]"
+                      className="w-full min-h-[38px] bg-[#0B0B12] border border-white/15 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
@@ -968,7 +968,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                     type="button"
                     disabled={savingBalance}
                     onClick={() => void handleSavePortalBalance(false)}
-                    className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                    className="min-h-[36px] px-4 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold cursor-pointer"
                   >
                     {savingBalance ? 'Saving...' : 'Save Actual Balance'}
                   </button>
@@ -977,7 +977,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       type="button"
                       disabled={savingBalance}
                       onClick={() => void handleSavePortalBalance(true)}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold cursor-pointer"
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-300 text-xs font-bold cursor-pointer"
                     >
                       Clear Snapshot
                     </button>
@@ -986,7 +986,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                     type="button"
                     disabled={savingBalance}
                     onClick={() => setEditingBalance(false)}
-                    className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F7FA] border border-[#C6D6EA] text-[#334155] text-xs font-bold cursor-pointer"
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 text-xs font-bold cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -1040,20 +1040,20 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                   key={slot.title}
                   className={`rounded-xl p-3.5 space-y-1 border ${
                     slot.highlight
-                      ? 'bg-gradient-to-br from-[#071B3A] to-[#102D52] border-[#071B3A] text-white'
-                      : 'bg-[#F5F7FA] border-[#DCE6F2]'
+                      ? 'bg-[#C8F900]/15 border-[#C8F900]/40 text-white'
+                      : 'bg-[#151520] border-white/10'
                   }`}
                 >
-                  <p className={`text-[11px] font-bold ${slot.highlight ? 'text-[#93C5FD]' : 'text-[#334155]'}`}>
+                  <p className={`text-[11px] font-bold ${slot.highlight ? 'text-[#C8F900]' : 'text-zinc-400'}`}>
                     {slot.title}
                   </p>
-                  <p className={`text-base font-extrabold font-mono tabular-nums ${slot.highlight ? 'text-white' : 'text-[#071B3A]'}`}>
+                  <p className="text-base font-extrabold font-mono tabular-nums text-white">
                     {typeof slot.val === 'number'
                       ? formatUsd(slot.val)
                       : 'Unavailable via Publisher API'}
                   </p>
                   {slot.sub ? (
-                    <p className={`text-[11px] leading-snug ${slot.highlight ? 'text-blue-100' : 'text-[#475569]'}`}>
+                    <p className={`text-[11px] leading-snug ${slot.highlight ? 'text-zinc-200' : 'text-zinc-400'}`}>
                       {slot.sub}
                     </p>
                   ) : (
@@ -1061,7 +1061,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       href={portalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] font-semibold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                      className="text-[11px] font-semibold text-[#C8F900] hover:underline inline-flex items-center gap-1"
                     >
                       Check in Adsterra Portal <ExternalLink className="w-3 h-3" />
                     </a>
@@ -1074,10 +1074,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
           {connected && (
             <>
               {/* Chart: Daily / Weekly / Monthly Earnings */}
-              <div className="rounded-2xl border border-[#C6D6EA] bg-white p-4 space-y-3">
+              <div className="rounded-2xl border border-white/10 bg-[#0B0B12] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                    <BarChart3 className="w-4 h-4 text-[#236BCE]" />
+                  <h4 className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                    <BarChart3 className="w-4 h-4 text-[#C8F900]" />
                     {chartMode === 'daily'
                       ? `Daily Earnings (${startDate} to ${finishDate} · USD)`
                       : chartMode === 'weekly'
@@ -1096,10 +1096,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                         key={m.id}
                         type="button"
                         onClick={() => setChartMode(m.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold transition-colors ${
                           chartMode === m.id
-                            ? 'bg-[#071B3A] text-white'
-                            : 'bg-[#F5F7FA] text-[#334155] border border-[#C6D6EA]'
+                            ? 'bg-[#C8F900] text-[#05050A]'
+                            : 'bg-[#151520] text-zinc-300 border border-white/15 hover:bg-white/10'
                         }`}
                       >
                         {m.label}
@@ -1108,23 +1108,23 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                   </div>
                 </div>
                 {chartData.length === 0 ? (
-                  <div className="h-44 flex items-center justify-center text-xs text-[#475569] bg-[#F5F7FA] rounded-xl border border-dashed border-[#C6D6EA]">
+                  <div className="h-44 flex items-center justify-center text-xs text-zinc-400 bg-[#151520] rounded-xl border border-dashed border-white/15">
                     No earnings or impressions returned by Adsterra API for this period.
                   </div>
                 ) : (
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" vertical={false} />
                         <XAxis
                           dataKey="label"
-                          tick={{ fontSize: 11, fill: '#334155' }}
-                          axisLine={{ stroke: '#C6D6EA' }}
+                          tick={{ fontSize: 11, fill: '#A1A1AA' }}
+                          axisLine={{ stroke: 'rgba(255,255,255,0.12)' }}
                           tickLine={false}
                         />
                         <YAxis
                           tickFormatter={(v) => formatCompactUsd(Number(v))}
-                          tick={{ fontSize: 11, fill: '#334155' }}
+                          tick={{ fontSize: 11, fill: '#A1A1AA' }}
                           axisLine={false}
                           tickLine={false}
                         />
@@ -1134,13 +1134,15 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                             (payload?.[0]?.payload as { fullLabel?: string } | undefined)?.fullLabel || ''
                           }
                           contentStyle={{
+                            backgroundColor: '#11111A',
                             borderRadius: '12px',
-                            border: '1px solid #C6D6EA',
+                            border: '1px solid rgba(255,255,255,0.15)',
                             fontSize: '12px',
-                            color: '#071B3A',
+                            color: '#FFFFFF',
                           }}
+                          itemStyle={{ color: '#C8F900' }}
                         />
-                        <Bar dataKey="revenue" fill="#236BCE" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                        <Bar dataKey="revenue" fill="#C8F900" radius={[6, 6, 0, 0]} maxBarSize={36} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -1164,10 +1166,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                       key={t.id}
                       type="button"
                       onClick={() => setDetailTab(t.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-colors whitespace-nowrap ${
                         detailTab === t.id
-                          ? 'bg-[#071B3A] text-white'
-                          : 'bg-[#F5F7FA] text-[#334155] border border-[#C6D6EA] hover:bg-[#EDF3FC]'
+                          ? 'bg-[#C8F900] text-[#05050A]'
+                          : 'bg-[#151520] text-zinc-300 border border-white/15 hover:bg-white/10'
                       }`}
                     >
                       {t.label}
@@ -1175,10 +1177,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                   ))}
                 </div>
 
-                <div className="overflow-x-auto rounded-2xl border border-[#C6D6EA] bg-white">
+                <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#0B0B12]">
                   {detailTab === 'daily' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Date</th>
                           <th className="px-4 py-2.5 font-bold text-right">Earnings (USD)</th>
@@ -1188,22 +1190,22 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CTR</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.dailyBreakdown || []).length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-4 py-4 text-center text-[#475569]">
+                            <td colSpan={6} className="px-4 py-4 text-center text-zinc-400">
                               No daily records reported for this date range.
                             </td>
                           </tr>
                         ) : (
                           [...(data?.dailyBreakdown || [])].reverse().map((row) => (
-                            <tr key={row.date} className="hover:bg-[#F8FAFD]">
-                              <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.date}</td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
+                            <tr key={row.date} className="hover:bg-white/[0.04]">
+                              <td className="px-4 py-2.5 font-bold text-white">{row.date}</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}
@@ -1213,7 +1215,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
                   {detailTab === 'weekly' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Week (Mon–Sun)</th>
                           <th className="px-4 py-2.5 font-bold text-right">Earnings (USD)</th>
@@ -1223,25 +1225,25 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CTR</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.weeklyBreakdown || []).length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-4 py-4 text-center text-[#475569]">
+                            <td colSpan={6} className="px-4 py-4 text-center text-zinc-400">
                               No weekly records reported for this date range.
                             </td>
                           </tr>
                         ) : (
                           [...(data?.weeklyBreakdown || [])].reverse().map((row) => (
-                            <tr key={row.weekStart} className="hover:bg-[#F8FAFD]">
-                              <td className="px-4 py-2.5 font-bold text-[#071B3A]">
+                            <tr key={row.weekStart} className="hover:bg-white/[0.04]">
+                              <td className="px-4 py-2.5 font-bold text-white">
                                 {row.label}{' '}
-                                <span className="font-mono text-[10px] text-[#475569]">({row.weekStart})</span>
+                                <span className="font-mono text-[10px] text-zinc-400">({row.weekStart})</span>
                               </td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}
@@ -1251,7 +1253,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
                   {detailTab === 'monthly' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Month</th>
                           <th className="px-4 py-2.5 font-bold text-right">Earnings (USD)</th>
@@ -1261,15 +1263,15 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CTR</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.monthlyBreakdown || []).map((row) => (
-                          <tr key={row.month} className="hover:bg-[#F8FAFD]">
-                            <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.label}</td>
-                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
+                          <tr key={row.month} className="hover:bg-white/[0.04]">
+                            <td className="px-4 py-2.5 font-bold text-white">{row.label}</td>
+                            <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1278,7 +1280,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
                   {detailTab === 'domains' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Website / Domain</th>
                           <th className="px-4 py-2.5 font-bold text-right">12-Mo Earnings</th>
@@ -1288,23 +1290,23 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CTR</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.domains || []).map((dom) => (
-                          <tr key={dom.domainId} className={dom.isPrimaryZedvevo ? 'bg-[#EDF3FC]/70' : 'hover:bg-[#F8FAFD]'}>
-                            <td className="px-4 py-2.5 font-bold text-[#071B3A]">
+                          <tr key={dom.domainId} className={dom.isPrimaryZedvevo ? 'bg-[#C8F900]/10' : 'hover:bg-white/[0.04]'}>
+                            <td className="px-4 py-2.5 font-bold text-white">
                               {dom.domainTitle}{' '}
-                              <span className="font-mono text-[10px] text-[#475569]">#{dom.domainId}</span>
+                              <span className="font-mono text-[10px] text-zinc-400">#{dom.domainId}</span>
                               {dom.isPrimaryZedvevo && (
-                                <span className="ml-2 text-[10px] font-bold text-[#236BCE]">
+                                <span className="ml-2 text-[10px] font-bold text-[#C8F900]">
                                   · Primary
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(dom.revenue || 0))}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(dom.impressions || 0).toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(dom.clicks || 0).toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(dom.cpm || 0).toFixed(3)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(dom.ctr || 0).toFixed(2)}%</td>
+                            <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(dom.revenue || 0))}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(dom.impressions || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(dom.clicks || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(dom.cpm || 0).toFixed(3)}</td>
+                            <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">{Number(dom.ctr || 0).toFixed(2)}%</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1313,7 +1315,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
                   {detailTab === 'placements' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Placement</th>
                           <th className="px-4 py-2.5 font-bold">Website</th>
@@ -1323,26 +1325,26 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CPM</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.placements || []).length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-4 py-4 text-center text-[#475569]">
+                            <td colSpan={6} className="px-4 py-4 text-center text-zinc-400">
                               No placement impressions reported for this date range.
                             </td>
                           </tr>
                         ) : (
                           (data?.placements || []).map((pl) => (
-                            <tr key={pl.placementId} className="hover:bg-[#F8FAFD]">
-                              <td className="px-4 py-2.5 font-bold text-[#071B3A]">
-                                {pl.title} <span className="font-mono text-[10px] text-[#475569]">#{pl.placementId}</span>
+                            <tr key={pl.placementId} className="hover:bg-white/[0.04]">
+                              <td className="px-4 py-2.5 font-bold text-white">
+                                {pl.title} <span className="font-mono text-[10px] text-zinc-400">#{pl.placementId}</span>
                               </td>
-                              <td className="px-4 py-2.5 text-[#334155]">
+                              <td className="px-4 py-2.5 text-zinc-300">
                                 {pl.domainTitle || (pl.domainId ? `Domain #${pl.domainId}` : '—')}
                               </td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(pl.revenue || 0))}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(pl.impressions || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(pl.clicks || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(pl.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(pl.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(pl.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(pl.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(pl.cpm || 0).toFixed(3)}</td>
                             </tr>
                           ))
                         )}
@@ -1352,7 +1354,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
                   {detailTab === 'countries' && (
                     <table className="w-full min-w-[540px] text-left text-xs">
-                      <thead className="bg-[#F5F7FA] text-[#334155] border-b border-[#C6D6EA]">
+                      <thead className="bg-[#151520] text-zinc-300 border-b border-white/10">
                         <tr>
                           <th className="px-4 py-2.5 font-bold">Country</th>
                           <th className="px-4 py-2.5 font-bold text-right">Range Earnings</th>
@@ -1362,22 +1364,22 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           <th className="px-4 py-2.5 font-bold text-right">CTR</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#EFF4FA]">
+                      <tbody className="divide-y divide-white/10">
                         {(data?.countryBreakdown || []).length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-4 py-4 text-center text-[#475569]">
+                            <td colSpan={6} className="px-4 py-4 text-center text-zinc-400">
                               {data?.countryNote || 'No country-level data reported for this date range.'}
                             </td>
                           </tr>
                         ) : (
                           (data?.countryBreakdown || []).map((row) => (
-                            <tr key={row.country} className="hover:bg-[#F8FAFD]">
-                              <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.country}</td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
+                            <tr key={row.country} className="hover:bg-white/[0.04]">
+                              <td className="px-4 py-2.5 font-bold text-white">{row.country}</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#C8F900] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-200 tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-zinc-400 tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}
@@ -1389,13 +1391,13 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             </>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6F2] text-[11px] text-[#334155]">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#071B3A]">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               Pop-under ads fire only on configured download user interactions — never globally.
             </span>
             <span className="inline-flex items-center gap-1">
-              <TrendingUp className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
+              <TrendingUp className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
               {data?.balanceNote}
             </span>
           </div>

@@ -37,7 +37,7 @@ export const HelpWhatsAppButton: React.FC = () => {
         rel="noopener noreferrer"
         aria-label={buttonLabel}
         title={buttonLabel}
-        className="whatsapp-fab-float group relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#2EE676] via-[#25D366] to-[#128C7E] text-white shadow-[0_12px_28px_-6px_rgba(18,140,126,0.65),0_4px_10px_rgba(0,0,0,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)] ring-2 ring-white/85 transition-transform duration-200 hover:scale-105 hover:brightness-105 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#25D366]/50"
+        className="whatsapp-fab-float group relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#2EE676] via-[#25D366] to-[#128C7E] text-white shadow-[0_12px_28px_-6px_rgba(18,140,126,0.65),0_4px_10px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] ring-2 ring-white/25 transition-transform duration-200 hover:scale-105 hover:brightness-105 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#25D366]/50"
       >
         <span
           aria-hidden="true"

@@ -33,10 +33,12 @@ export const AuthModal: React.FC = () => {
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
+    resetPasswordFromRecovery,
     adminSettings,
   } = useZedvevo();
 
-  const [tab, setTab] = useState<'login' | 'register' | 'reset'>('login');
+  const [tab, setTab] = useState<'login' | 'register' | 'reset' | 'recovery'>('login');
+  const [recoveryDone, setRecoveryDone] = useState(false);
   const [role, setRole] = useState<AccountRole>('listener');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -60,7 +62,14 @@ export const AuthModal: React.FC = () => {
 
   useEffect(() => {
     if (isAuthModalOpen) {
-      setTab(authModalMode === 'register' ? 'register' : 'login');
+      setTab(
+        authModalMode === 'recovery'
+          ? 'recovery'
+          : authModalMode === 'register'
+          ? 'register'
+          : 'login'
+      );
+      setRecoveryDone(false);
       setErrorMsg('');
       setInfoMsg('');
       if (!detectedOnce) {
@@ -167,9 +176,35 @@ export const AuthModal: React.FC = () => {
     setBusy(true);
     try {
       await sendPasswordReset(email.trim());
-      setInfoMsg(`Password reset email sent to ${email.trim()}. Check your inbox.`);
+      setInfoMsg(`Password reset email sent to ${email.trim()}. Check your inbox and spam folder.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not send password reset email.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompleteRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+    if (password.length < 6) {
+      setErrorMsg('New password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await resetPasswordFromRecovery(password);
+      setPassword('');
+      setConfirmPassword('');
+      setRecoveryDone(true);
+      setInfoMsg('Your password has been updated successfully. You are now signed in.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update your password.');
     } finally {
       setBusy(false);
     }
@@ -180,11 +215,11 @@ export const AuthModal: React.FC = () => {
   const brandLogoUrl = (adminSettings.logoUrl || adminSettings.playerLogoUrl || '/assets/zedvevo-logo.svg').trim();
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 md:p-7 space-y-5 shadow-2xl">
-        <div className="flex items-start justify-between border-b border-[#E8EEF6] pb-3.5 gap-3">
+        <div className="flex items-start justify-between border-b border-white/10 pb-3.5 gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-[#071B3A] border border-[#1E3B63] shadow-md flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+            <div className="w-12 h-12 rounded-2xl bg-[#05050A] border border-white/15 shadow-md flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
               <img
                 src={brandLogoUrl}
                 alt="Zedvevo"
@@ -193,18 +228,20 @@ export const AuthModal: React.FC = () => {
                   const img = e.currentTarget;
                   if (!img.dataset.fallback) {
                     img.dataset.fallback = '1';
-                    img.src = '/assets/zedvevo-icon-192.png';
+                    img.src = '/assets/zedvevo-icon.svg';
                   }
                 }}
               />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">Zedvevo Account</p>
-              <h2 className="font-display text-xl font-extrabold text-[#071B3A] leading-tight">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8F900]">Zedvevo Account</p>
+              <h2 className="font-display text-xl font-extrabold text-white leading-tight">
                 {tab === 'login'
                   ? 'Sign In to Zedvevo'
                   : tab === 'register'
                   ? 'Create Zedvevo Account'
+                  : tab === 'recovery'
+                  ? 'Set a New Password'
                   : 'Reset Your Password'}
               </h2>
             </div>
@@ -213,15 +250,15 @@ export const AuthModal: React.FC = () => {
             type="button"
             onClick={closeAuthModal}
             aria-label="Close"
-            className="w-9 h-9 rounded-full bg-[#F5F7FA] hover:bg-[#EAF0F8] flex items-center justify-center text-[#5A6B82] shrink-0"
+            className="w-9 h-9 rounded-full bg-[#181826] hover:bg-white/15 flex items-center justify-center text-zinc-300 hover:text-white shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <>
-          {tab !== 'reset' && (
-              <div className="grid grid-cols-2 gap-1.5 bg-[#F5F7FA] p-1 rounded-2xl border border-[#DCE6F2]">
+          {tab !== 'reset' && tab !== 'recovery' && (
+              <div className="grid grid-cols-2 gap-1.5 bg-[#0A0A12] p-1 rounded-2xl border border-white/10">
                 <button
                   type="button"
                   onClick={() => {
@@ -230,7 +267,7 @@ export const AuthModal: React.FC = () => {
                     setInfoMsg('');
                   }}
                   className={`py-2 rounded-xl text-xs font-bold transition-colors ${
-                    tab === 'login' ? 'bg-[#071B3A] text-white' : 'text-[#5A6B82] hover:text-[#071B3A]'
+                    tab === 'login' ? 'zed-btn-icon text-white' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   Sign In
@@ -243,7 +280,7 @@ export const AuthModal: React.FC = () => {
                     setInfoMsg('');
                   }}
                   className={`py-2 rounded-xl text-xs font-bold transition-colors ${
-                    tab === 'register' ? 'bg-[#071B3A] text-white' : 'text-[#5A6B82] hover:text-[#071B3A]'
+                    tab === 'register' ? 'zed-btn-icon text-white' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   Create Account
@@ -252,9 +289,9 @@ export const AuthModal: React.FC = () => {
             )}
 
             {errorMsg && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs space-y-2">
+              <div className="bg-amber-500/15 border border-amber-400/35 text-amber-200 rounded-xl p-3 text-xs space-y-2">
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
                   <span>{errorMsg}</span>
                 </div>
                 {tab === 'login' && email.trim().includes('@') && (
@@ -277,7 +314,7 @@ export const AuthModal: React.FC = () => {
                         setBusy(false);
                       }
                     }}
-                    className="text-[11px] font-bold text-[#236BCE] hover:underline block pl-6 text-left"
+                    className="text-[11px] font-bold text-[#C8F900] hover:underline block pl-6 text-left"
                   >
                     Send Password Setup / Reset Email to {emailTypoSuggestion || email.trim()}
                   </button>
@@ -286,8 +323,8 @@ export const AuthModal: React.FC = () => {
             )}
 
             {infoMsg && (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl p-3 text-xs flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <div className="bg-[#C8F900]/15 border border-[#C8F900]/40 text-[#E8FF8A] rounded-xl p-3 text-xs flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#C8F900]" />
                 <span>{infoMsg}</span>
               </div>
             )}
@@ -295,23 +332,23 @@ export const AuthModal: React.FC = () => {
             {tab === 'login' && (
               <form onSubmit={handleLogin} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Email Address</label>
-                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                    <Mail className="w-4 h-4 text-[#5A6B82] shrink-0" />
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Email Address</label>
+                  <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3.5 py-2.5">
+                    <Mail className="w-4 h-4 text-zinc-400 shrink-0" />
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                      className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                   {emailTypoSuggestion && (
                     <button
                       type="button"
                       onClick={() => setEmail(emailTypoSuggestion)}
-                      className="mt-1.5 text-[11px] font-bold text-[#236BCE] hover:underline block text-left"
+                      className="mt-1.5 text-[11px] font-bold text-[#C8F900] hover:underline block text-left"
                     >
                       Did you mean {emailTypoSuggestion}? Tap to fix
                     </button>
@@ -320,7 +357,7 @@ export const AuthModal: React.FC = () => {
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-[#071B3A]">Password</label>
+                    <label className="text-xs font-bold text-zinc-200">Password</label>
                     <button
                       type="button"
                       onClick={() => {
@@ -328,20 +365,20 @@ export const AuthModal: React.FC = () => {
                         setErrorMsg('');
                         setInfoMsg('');
                       }}
-                      className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                      className="text-[11px] font-bold text-[#C8F900] hover:underline"
                     >
                       Forgot password?
                     </button>
                   </div>
-                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                    <Lock className="w-4 h-4 text-[#5A6B82] shrink-0" />
+                  <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3.5 py-2.5">
+                    <Lock className="w-4 h-4 text-zinc-400 shrink-0" />
                     <input
                       type="password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your password"
-                      className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                      className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -349,13 +386,13 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs"
+                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
                 >
                   {busy ? 'Signing In...' : 'Sign In with Email'}
                 </button>
 
-                <div className="pt-2 border-t border-[#E8EEF6] text-center space-y-1">
-                  <p className="text-[11px] text-[#5A6B82]">
+                <div className="pt-2 border-t border-white/10 text-center space-y-1">
+                  <p className="text-[11px] text-zinc-400">
                     Need to set a password for an existing email account?
                   </p>
                   <button
@@ -381,7 +418,7 @@ export const AuthModal: React.FC = () => {
                         setBusy(false);
                       }
                     }}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Set / Reset Email Password
                   </button>
@@ -392,13 +429,13 @@ export const AuthModal: React.FC = () => {
             {tab === 'register' && (
               <form onSubmit={handleRegister} className="space-y-3.5">
                 {adminSettings.allowRegistrations === false && (
-                  <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs font-semibold flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-700" />
+                  <div className="bg-amber-500/15 border border-amber-400/35 text-amber-200 rounded-xl p-3 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-300" />
                     New account registrations are temporarily paused.
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                  <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                     Select Account Type
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -445,14 +482,14 @@ export const AuthModal: React.FC = () => {
                           onClick={() => setRole(opt.id)}
                           className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-2.5 ${
                             selected
-                              ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A] ring-1 ring-[#236BCE]/30'
-                              : 'border-[#DCE6F2] bg-white text-[#5A6B82] hover:border-[#236BCE]/40'
+                              ? 'border-[#C8F900] bg-[#C8F900]/12 text-white ring-1 ring-[#C8F900]/40'
+                              : 'border-white/10 bg-[#181826] text-zinc-300 hover:border-white/25'
                           }`}
                         >
-                          <Icon className="w-4 h-4 text-[#236BCE] shrink-0" />
+                          <Icon className={`w-4 h-4 shrink-0 ${selected ? 'text-[#C8F900]' : 'text-[#D946EF]'}`} />
                           <div className="min-w-0">
-                            <p className="text-xs font-extrabold text-[#071B3A] truncate">{opt.label}</p>
-                            <p className="text-[10px] text-[#5A6B82] truncate">{opt.desc}</p>
+                            <p className="text-xs font-extrabold text-white truncate">{opt.label}</p>
+                            <p className="text-[10px] text-zinc-400 truncate">{opt.desc}</p>
                           </div>
                         </button>
                       );
@@ -462,37 +499,37 @@ export const AuthModal: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Full Name</label>
-                    <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                      <UserIcon className="w-4 h-4 text-[#5A6B82] shrink-0" />
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Full Name</label>
+                    <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3 py-2">
+                      <UserIcon className="w-4 h-4 text-zinc-400 shrink-0" />
                       <input
                         type="text"
                         required
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Your full name"
-                        className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                        className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Email Address</label>
-                    <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                      <Mail className="w-4 h-4 text-[#5A6B82] shrink-0" />
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Email Address</label>
+                    <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3 py-2">
+                      <Mail className="w-4 h-4 text-zinc-400 shrink-0" />
                       <input
                         type="email"
                         required
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="you@example.com"
-                        className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                        className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                       />
                     </div>
                     {emailTypoSuggestion && (
                       <button
                         type="button"
                         onClick={() => setEmail(emailTypoSuggestion)}
-                        className="mt-1 text-[11px] font-bold text-[#236BCE] hover:underline block text-left"
+                        className="mt-1 text-[11px] font-bold text-[#C8F900] hover:underline block text-left"
                       >
                         Did you mean {emailTypoSuggestion}? Tap to fix
                       </button>
@@ -502,7 +539,7 @@ export const AuthModal: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Password</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Password</label>
                     <input
                       type="password"
                       required
@@ -510,11 +547,11 @@ export const AuthModal: React.FC = () => {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="At least 6 characters"
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238] focus:outline-none"
+                      className="w-full bg-[#181826] border border-white/10 focus:border-[#C8F900] rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Confirm Password</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Confirm Password</label>
                     <input
                       type="password"
                       required
@@ -522,17 +559,17 @@ export const AuthModal: React.FC = () => {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repeat password"
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238] focus:outline-none"
+                      className="w-full bg-[#181826] border border-white/10 focus:border-[#C8F900] rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">
                     Country &amp; Local Currency *
                   </label>
-                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                    <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                  <div className="flex items-center gap-2 bg-[#181826] border border-white/10 rounded-xl px-3 py-2">
+                    <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                     <select
                       required
                       value={selectedCountry.code}
@@ -541,7 +578,7 @@ export const AuthModal: React.FC = () => {
                         setCountryCode(info.code);
                         setCountry(info.name);
                       }}
-                      className="w-full bg-transparent text-sm text-[#142238] font-medium focus:outline-none"
+                      className="w-full bg-[#181826] text-sm text-white font-medium focus:outline-none"
                     >
                       <optgroup label="African Countries">
                         {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
@@ -559,18 +596,18 @@ export const AuthModal: React.FC = () => {
                       </optgroup>
                     </select>
                   </div>
-                  <p className="mt-1 text-[11px] text-[#5A6B82]">
-                    Currency: <span className="font-bold text-[#071B3A]">{selectedCountry.currency}</span> · Payments:{' '}
-                    <span className="font-bold text-[#236BCE]">
+                  <p className="mt-1 text-[11px] text-zinc-400">
+                    Currency: <span className="font-bold text-white">{selectedCountry.currency}</span> · Payments:{' '}
+                    <span className="font-bold text-[#C8F900]">
                       Mobile Money &amp; Visa/Mastercard
                     </span>
                   </p>
                 </div>
 
                 {isCreatorOrProRole && (
-                  <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-3">
-                    <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                      <Crown className="w-3.5 h-3.5 text-[#236BCE]" />{' '}
+                  <div className="bg-[#181826] border border-white/10 rounded-2xl p-4 space-y-3">
+                    <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                      <Crown className="w-3.5 h-3.5 text-[#C8F900]" />{' '}
                       {role === 'label'
                         ? 'Record Label Profile Setup'
                         : role === 'influencer'
@@ -581,7 +618,7 @@ export const AuthModal: React.FC = () => {
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
                           {role === 'label'
                             ? 'Record Label Name *'
                             : role === 'influencer'
@@ -596,41 +633,41 @@ export const AuthModal: React.FC = () => {
                           value={artistName}
                           onChange={(e) => setArtistName(e.target.value)}
                           placeholder={role === 'label' ? 'Label imprint name' : 'Public name'}
-                          className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Primary Genre / Niche *</label>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">Primary Genre / Niche *</label>
                         <input
                           type="text"
                           required={isCreatorOrProRole}
                           value={genre}
                           onChange={(e) => setGenre(e.target.value)}
                           placeholder="Afropop, Hip-Hop, Comedy, Lifestyle..."
-                          className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">City *</label>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">City *</label>
                         <input
                           type="text"
                           required={isCreatorOrProRole}
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
                           placeholder={isZmCountry ? 'Lusaka, Kitwe, Ndola...' : 'Enter your city...'}
-                          className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Short Bio</label>
+                      <label className="block text-[11px] font-bold text-zinc-300 mb-1">Short Bio</label>
                       <textarea
                         value={bio}
                         onChange={(e) => setBio(e.target.value)}
                         rows={2}
                         placeholder="Describe your music and creative background..."
-                        className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+                        className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 resize-none"
                       />
                     </div>
 
@@ -639,11 +676,11 @@ export const AuthModal: React.FC = () => {
                         <img
                           src={photoPreview}
                           alt="Profile preview"
-                          className="w-11 h-11 rounded-xl object-cover ring-2 ring-[#236BCE]/30 shrink-0"
+                          className="w-11 h-11 rounded-xl object-cover ring-2 ring-[#C8F900]/45 shrink-0"
                         />
                       )}
-                      <label className="flex-1 bg-white border border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] cursor-pointer flex items-center justify-center gap-1.5">
-                        <Upload className="w-3.5 h-3.5 text-[#236BCE]" />
+                      <label className="flex-1 bg-[#0E0E17] border border-dashed border-white/20 hover:border-[#C8F900] rounded-xl px-3 py-2 text-xs font-bold text-white cursor-pointer flex items-center justify-center gap-1.5">
+                        <Upload className="w-3.5 h-3.5 text-[#C8F900]" />
                         {photoFile ? photoFile.name : 'Upload Profile Photo (Optional)'}
                         <input
                           type="file"
@@ -671,7 +708,7 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="submit"
                   disabled={busy || adminSettings.allowRegistrations === false}
-                  className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs"
+                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
                 >
                   {busy ? 'Creating Account...' : 'Create Account'}
                 </button>
@@ -680,35 +717,103 @@ export const AuthModal: React.FC = () => {
 
             {tab === 'reset' && (
               <form onSubmit={handlePasswordReset} className="space-y-3.5">
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Enter your registered email address and we will send a password reset link.
                 </p>
-                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                  <Mail className="w-4 h-4 text-[#5A6B82] shrink-0" />
+                <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3.5 py-2.5">
+                  <Mail className="w-4 h-4 text-zinc-400 shrink-0" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                    className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs"
+                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
                 >
                   {busy ? 'Sending Reset Link...' : 'Send Password Reset Email'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setTab('login')}
-                  className="w-full text-xs font-bold text-[#236BCE] inline-flex items-center justify-center gap-1"
+                  className="w-full text-xs font-bold text-[#C8F900] inline-flex items-center justify-center gap-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
                 </button>
               </form>
+            )}
+
+            {tab === 'recovery' && (
+              recoveryDone ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={closeAuthModal}
+                    className="w-full zed-btn-icon font-extrabold py-3 rounded-2xl text-xs"
+                  >
+                    Continue to Zedvevo
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleCompleteRecovery} className="space-y-3.5">
+                  <p className="text-xs text-zinc-400">
+                    Enter a new password for your Zedvevo account (minimum 6 characters).
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">New Password</label>
+                    <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3.5 py-2.5">
+                      <Lock className="w-4 h-4 text-zinc-400 shrink-0" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Confirm New Password</label>
+                    <div className="flex items-center gap-2 bg-[#181826] border border-white/10 focus-within:border-[#C8F900] rounded-xl px-3.5 py-2.5">
+                      <Lock className="w-4 h-4 text-zinc-400 shrink-0" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Repeat new password"
+                        className="w-full bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
+                  >
+                    {busy ? 'Updating Password...' : 'Save New Password'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('reset');
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="w-full text-xs font-bold text-[#C8F900] hover:underline"
+                  >
+                    Request a new reset link instead
+                  </button>
+                </form>
+              )
             )}
         </>
       </div>

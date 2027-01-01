@@ -111,7 +111,7 @@ create table if not exists public.server_config (
 );
 alter table public.server_config enable row level security;
 
--- Dedicated Lipila Mobile Money transactions table (tracks successful, failed, cancelled, timeout & pending payments)
+-- All Zedvevo payment tables (tracks uploads, albums, RouteNote, memberships, contributions & award votes)
 create table if not exists public.lipila_transactions (
   id text primary key,
   payment_reference text unique not null,
@@ -121,7 +121,7 @@ create table if not exists public.lipila_transactions (
   upload_id text,
   upload_type text,
   title text,
-  amount numeric default 0,
+  amount numeric(12,2) default 0,
   currency text default 'ZMW',
   payment_method text,
   phone_number text,
@@ -132,16 +132,111 @@ create table if not exists public.lipila_transactions (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-alter table public.lipila_transactions enable row level security;
-drop policy if exists "zedvevo_lipila_admin_all" on public.lipila_transactions;
-create policy "zedvevo_lipila_admin_all" on public.lipila_transactions
-  for all to authenticated
-  using (lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'))
-  with check (lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'));
+create table if not exists public.artist_memberships (
+  user_id text primary key,
+  email text,
+  display_name text,
+  plan_id text not null default 'artist_1y_250',
+  status text not null default 'active',
+  amount_paid_zmw numeric(12,2) not null default 0,
+  currency text not null default 'ZMW',
+  payment_reference text,
+  provider_transaction_id text,
+  free_uploads_enabled boolean not null default true,
+  free_promotion_enabled boolean not null default true,
+  free_artworks_total integer not null default 3,
+  free_artworks_used integer not null default 0,
+  activated_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.membership_transactions (
+  id uuid primary key default gen_random_uuid(),
+  payment_reference text unique not null,
+  user_id text not null,
+  user_email text,
+  display_name text,
+  amount numeric(12,2) not null default 250,
+  currency text not null default 'ZMW',
+  payment_method text not null default 'Mobile Money',
+  phone_number text,
+  status text not null default 'pending',
+  provider_transaction_id text,
+  failure_reason text,
+  status_message text,
+  verified_at timestamptz,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.contribution_transactions (
+  id uuid primary key default gen_random_uuid(),
+  payment_reference text unique not null,
+  user_id text,
+  supporter_name text not null default 'Supporter',
+  supporter_email text,
+  message text,
+  country_code text not null default 'ZM',
+  country_name text not null default 'Zambia',
+  currency text not null default 'ZMW',
+  local_amount numeric(12,2) not null default 0,
+  amount_zmw numeric(12,2) not null default 0,
+  payment_method text not null default 'Mobile Money',
+  phone_number text,
+  status text not null default 'pending',
+  provider_transaction_id text,
+  failure_reason text,
+  status_message text,
+  verified_at timestamptz,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists public.award_vote_transactions (
+  id uuid primary key default gen_random_uuid(),
+  payment_reference text unique not null,
+  user_id text,
+  user_email text,
+  campaign_id text,
+  category_id text,
+  nominee_id text,
+  vote_quantity integer not null default 1,
+  amount numeric(12,2) not null default 0,
+  currency text not null default 'ZMW',
+  payment_method text not null default 'Mobile Money',
+  phone_number text,
+  status text not null default 'pending',
+  fulfilled boolean not null default false,
+  provider_transaction_id text,
+  failure_reason text,
+  verified_at timestamptz,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+do $$
+declare
+  pt text;
+  ptables text[] := array[
+    'lipila_transactions','routenote_access','routenote_transactions',
+    'album_payment_transactions','artist_memberships','membership_transactions',
+    'contribution_transactions','award_vote_transactions'
+  ];
 begin
-  alter publication supabase_realtime add table public.lipila_transactions;
-exception when duplicate_object then
-  null;
+  foreach pt in array ptables loop
+    execute format('alter table public.%I enable row level security;', pt);
+    execute format('drop policy if exists "zedvevo_%s_select_own" on public.%I;', pt, pt);
+    execute format('create policy "zedvevo_%s_select_own" on public.%I for select to authenticated using (auth.uid()::text = user_id);', pt, pt);
+    execute format('drop policy if exists "zedvevo_%s_admin_all" on public.%I;', pt, pt);
+    execute format('create policy "zedvevo_%s_admin_all" on public.%I for all to authenticated using (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com'',''aluyetaxizambia@gmail.com'',''bantuplayservice@gmail.com'',''zedvevopro@gmail.com'')) with check (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com'',''aluyetaxizambia@gmail.com'',''bantuplayservice@gmail.com'',''zedvevopro@gmail.com''));', pt, pt);
+    begin
+      execute format('alter publication supabase_realtime add table public.%I;', pt);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
 end $$;`;
 
 interface AdminSupabaseSectionProps {
@@ -392,38 +487,38 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
       <div className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="font-bold text-lg text-[#071B3A] flex flex-wrap items-center gap-2">
-              <Database className="w-5 h-5 text-[#1A73E8]" />
+            <h3 className="font-bold text-lg text-white flex flex-wrap items-center gap-2">
+              <Database className="w-5 h-5 text-[#C8F900]" />
               Supabase Connected (Automatic Real-Time Sync)
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
                 {effectiveTotalRows} live rows
               </span>
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#D946EF]/15 text-[#F0ABFC] border border-[#D946EF]/35">
                 Automatic Push ON · Real Data &amp; Media Only
               </span>
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-300 border border-white/15">
                 Firebase Catalog Disconnected
               </span>
             </h3>
-            <p className="text-xs text-[#5A6B82]">
+            <p className="text-xs text-zinc-400">
               Every track, artwork cover, banner, profile, and setting pushes automatically to Supabase in real time with no manual push button needed.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-900 flex items-center gap-1.5">
+            <div className="px-3.5 py-2 rounded-full text-xs font-bold border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 flex items-center gap-1.5">
               {supabaseAutoSyncStatus.state === 'syncing' ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1A73E8]" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900]" />
                   <span>Auto-syncing changes...</span>
                 </>
               ) : supabaseAutoSyncStatus.state === 'error' ? (
                 <>
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                   <span>Auto-retrying sync...</span>
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                   <span>
                     Auto-Synced
                     {supabaseAutoSyncStatus.lastPushedCount > 0
@@ -437,7 +532,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
               type="button"
               onClick={() => void loadStatus()}
               disabled={loading}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 rounded-full text-xs font-bold border border-white/15 bg-white/10 text-white hover:bg-white/15 flex items-center gap-1.5 disabled:opacity-50"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               Refresh Status
@@ -446,29 +541,29 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Project Endpoint</p>
-            <p className="text-xs font-extrabold text-[#071B3A] truncate" title={publicCfg.url}>
+          <div className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-zinc-400">Project Endpoint</p>
+            <p className="text-xs font-extrabold text-white truncate" title={publicCfg.url}>
               {publicCfg.url ? publicCfg.url.replace(/^https?:\/\//, '') : 'Not configured'}
             </p>
-            <p className="text-[10px] text-emerald-700 font-semibold">
+            <p className="text-[10px] text-emerald-400 font-semibold">
               {publicCfg.configured ? 'Live direct connection' : 'Pending config'}
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82] flex items-center gap-1">
-              <Radio className="w-3 h-3" /> Real-Time Channel
+          <div className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-zinc-400 flex items-center gap-1">
+              <Radio className="w-3 h-3 text-[#C8F900]" /> Real-Time Channel
             </p>
-            <p className={`text-xs font-extrabold ${rtLive ? 'text-emerald-700' : 'text-amber-700'}`}>
+            <p className={`text-xs font-extrabold ${rtLive ? 'text-emerald-400' : 'text-amber-400'}`}>
               {rtLive ? 'LIVE (SUBSCRIBED)' : supabaseRealtimeStatus}
             </p>
-            <p className="text-[10px] text-[#5A6B82]">17 tables via postgres_changes</p>
+            <p className="text-[10px] text-zinc-400">17 tables via postgres_changes</p>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Write Access</p>
-            <p className={`text-xs font-extrabold ${writeReady ? 'text-emerald-700' : 'text-[#071B3A]'}`}>
+          <div className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-zinc-400">Write Access</p>
+            <p className={`text-xs font-extrabold ${writeReady ? 'text-emerald-400' : 'text-white'}`}>
               {status?.manuallyDisconnected
                 ? 'Manually Disconnected'
                 : status?.writeKeyValid
@@ -477,7 +572,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     ? 'Supabase Auth Connected'
                     : 'Sign In Below to Write'}
             </p>
-            <p className="text-[10px] text-[#5A6B82] truncate">
+            <p className="text-[10px] text-zinc-400 truncate">
               {status?.manuallyDisconnected
                 ? 'Reconnect with key below'
                 : status?.writeKeyValid
@@ -490,36 +585,36 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82] flex items-center gap-1">
-              <HardDrive className="w-3 h-3" /> Media Storage
+          <div className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-zinc-400 flex items-center gap-1">
+              <HardDrive className="w-3 h-3 text-[#C8F900]" /> Media Storage
             </p>
-            <p className="text-xs font-extrabold text-[#071B3A]">
+            <p className="text-xs font-extrabold text-white">
               {status?.storageBuckets?.length ? status.storageBuckets.join(', ') : 'zedvevo-media'}
             </p>
-            <p className="text-[10px] text-[#5A6B82]">
+            <p className="text-[10px] text-zinc-400">
               Total rows in Supabase: {effectiveTotalRows}
             </p>
           </div>
         </div>
 
         {err && (
-          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-semibold flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-xs text-rose-200 font-semibold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <span className="break-words">{err}</span>
           </div>
         )}
 
         {(sbAuthFeedback || keyFeedback) && (
-          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 font-semibold flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <span className="break-words">{sbAuthFeedback || keyFeedback}</span>
           </div>
         )}
 
         {status?.publicPrefixedSecretWarning && (
-          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 font-semibold flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 font-semibold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <span className="break-words">
               Security warning: A Supabase secret key was detected under a public client prefix (<code className="font-mono">VITE_</code> or <code className="font-mono">NEXT_PUBLIC_</code>). The server ignores it for safety. Rename it to <code className="font-mono">SUPABASE_SECRET_KEY</code> (no public prefix) in Vercel, rotate the exposed key in Supabase, and click Redeploy.
             </span>
@@ -527,18 +622,18 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
         )}
 
         {!writeReady && status && (
-          <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-[#071B3A]">
-            <p className="font-extrabold flex items-center gap-1.5 text-amber-900">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/35 space-y-2 text-xs text-amber-100">
+            <p className="font-extrabold flex items-center gap-1.5 text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               Why saves are not persisting globally yet on this host
               {status.vercelEnv ? ` (${status.vercelEnv})` : ''}
             </p>
-            <p className="text-[11px] text-[#43556D] leading-relaxed">
+            <p className="text-[11px] text-amber-100/85 leading-relaxed">
               This deployment does not currently have a verified server write key loaded
               {status.matchingEnvKeyNames && status.matchingEnvKeyNames.length > 0 ? (
                 <>
                   . Detected Supabase variable names on this host:{' '}
-                  <span className="font-mono font-bold text-[#071B3A]">
+                  <span className="font-mono font-bold text-white">
                     {status.matchingEnvKeyNames.join(', ')}
                   </span>
                   {status.writeKeyKind === 'publishable_key' || status.writeKeyKind === 'anon_jwt'
@@ -549,7 +644,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                 '. No SUPABASE* environment variables were found in this running deployment.'
               )}
             </p>
-            <ul className="list-disc pl-5 text-[11px] text-[#43556D] space-y-1">
+            <ul className="list-disc pl-5 text-[11px] text-amber-100/85 space-y-1">
               <li>
                 <strong>Permanent fix for all users:</strong> In Vercel → Settings → Environment Variables, set{' '}
                 <code className="font-mono font-bold">SUPABASE_SECRET_KEY</code> to your <code className="font-mono">sb_secret_...</code> key (not <code className="font-mono">sb_publishable_</code>), check <strong>Production</strong>, then open <strong>Deployments → Redeploy</strong>.
@@ -562,22 +657,22 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
         )}
 
         {/* Primary zero-Vercel-setup direct Supabase Auth panel */}
-        <div className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3">
+        <div className="p-4 rounded-2xl bg-[#0B0B12] border border-white/10 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <LogIn className="w-4 h-4 text-[#1A73E8]" />
+              <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                <LogIn className="w-4 h-4 text-[#C8F900]" />
                 Connect Supabase Account (No Vercel Access Needed)
               </p>
-              <p className="text-[11px] text-[#5A6B82] mt-0.5">
-                Sign in with your Supabase Auth email &amp; password so edits, uploads, and deletes write straight from your browser via Row-Level Security on every host including <strong>zedvevo.xyz</strong>.
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Sign in with your Supabase Auth email &amp; password so edits, uploads, and deletes write straight from your browser via Row-Level Security on every host including <strong className="text-zinc-200">zedvevo.xyz</strong>.
               </p>
             </div>
             {sbUser && (
               <button
                 type="button"
                 onClick={() => void handleSupabaseSignOut()}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#DCE6F2] bg-white text-[#071B3A] hover:bg-slate-50 flex items-center gap-1"
+                className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-white/15 bg-white/10 text-white hover:bg-white/15 flex items-center gap-1"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Disconnect
@@ -586,8 +681,8 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           </div>
 
           {status?.writeKeyValid && !sbUser && (
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 rounded-xl px-3.5 py-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
                 Server write access is already active on this host — you can edit settings &amp; push data right now. Optionally click <strong>Set Up / Sync Password</strong> below to enable direct browser login for <strong>{firebaseUser?.email}</strong> on every host including <strong>zedvevo.xyz</strong>.
               </span>
@@ -595,8 +690,8 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           )}
 
           {sbUser ? (
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 rounded-xl px-3.5 py-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               Connected directly to Supabase as <span className="font-mono">{sbUser.email}</span>
             </div>
           ) : (
@@ -614,7 +709,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                   onChange={(e) => setSbEmail(e.target.value)}
                   placeholder="Admin email (e.g. songiezkuchalo@gmail.com)"
                   autoComplete="email"
-                  className="px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
+                  className="px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <div className="relative">
                   <input
@@ -623,13 +718,13 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     onChange={(e) => setSbPassword(e.target.value)}
                     placeholder="Supabase password (8+ chars to sync/set up)"
                     autoComplete="current-password"
-                    className="w-full pr-10 px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
+                    className="w-full pr-10 px-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSbPassword((prev) => !prev)}
                     aria-label={showSbPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5A6B82] hover:text-[#071B3A]"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
                   >
                     {showSbPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -639,7 +734,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                 <button
                   type="submit"
                   disabled={sbAuthBusy}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1A73E8] hover:bg-[#1557B0] text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="px-4 py-2 rounded-full text-xs font-extrabold bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {sbAuthBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
                   Sign In
@@ -649,7 +744,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     type="button"
                     disabled={sbAuthBusy}
                     onClick={() => void handleSupabaseSignIn('sync')}
-                    className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="px-4 py-2 rounded-full text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Set Up / Sync Password
@@ -659,7 +754,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                   type="button"
                   disabled={sbAuthBusy}
                   onClick={() => void handleSupabaseSignIn('signup')}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] bg-white text-[#071B3A] hover:bg-slate-50 disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-full text-xs font-bold border border-white/15 bg-white/10 text-white hover:bg-white/15 disabled:opacity-50"
                 >
                   Create
                 </button>
@@ -667,7 +762,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                   type="button"
                   disabled={sbAuthBusy}
                   onClick={() => void handleSupabaseSignIn('reset')}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] bg-white text-[#236BCE] hover:bg-slate-50 disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-full text-xs font-bold border border-white/15 bg-white/10 text-[#C8F900] hover:bg-white/15 disabled:opacity-50"
                 >
                   Reset Password
                 </button>
@@ -677,30 +772,30 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
         </div>
 
         {/* Optional collapsed server write key panel for users who want to manage it here */}
-        <div className="border-t border-[#E2E9F3] pt-3">
+        <div className="border-t border-white/10 pt-3">
           <button
             type="button"
             onClick={() => setShowAdvancedServerKey((prev) => !prev)}
-            className="text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A] flex items-center gap-1.5"
+            className="text-[11px] font-bold text-zinc-400 hover:text-white flex items-center gap-1.5"
           >
-            <KeyRound className="w-3.5 h-3.5" />
+            <KeyRound className="w-3.5 h-3.5 text-[#C8F900]" />
             {showAdvancedServerKey ? 'Hide' : 'Show'} Optional Server Write Key (Advanced)
           </button>
           {showAdvancedServerKey && (
             <form
               onSubmit={(e) => void handleSaveSecretKey(e)}
-              className="mt-3 p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3"
+              className="mt-3 p-4 rounded-2xl bg-[#0B0B12] border border-white/10 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] text-[#5A6B82]">
-                  Encrypted with AES-256-GCM on this server and kept active permanently until an administrator clicks Disconnect. For persistence across every redeploy/cold start, set <code className="font-mono font-bold">SUPABASE_SECRET_KEY</code> in Settings → Secrets / Vercel Environment Variables.
+                <p className="text-[11px] text-zinc-400">
+                  Encrypted with AES-256-GCM on this server and kept active permanently until an administrator clicks Disconnect. For persistence across every redeploy/cold start, set <code className="font-mono font-bold text-zinc-200">SUPABASE_SECRET_KEY</code> in Settings → Secrets / Vercel Environment Variables.
                 </p>
                 {(status?.hasSavedOverride || status?.writeKeyValid) && !status?.manuallyDisconnected && (
                   <button
                     type="button"
                     onClick={() => void handleClearSecretKey()}
                     disabled={clearingKey || savingKey}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-700 border border-rose-200 bg-white hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold text-rose-300 border border-rose-400/35 bg-rose-500/15 hover:bg-rose-500/25 flex items-center gap-1 disabled:opacity-50"
                   >
                     {clearingKey ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
                     Disconnect Key
@@ -720,13 +815,13 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     }
                     autoComplete="off"
                     spellCheck={false}
-                    className="w-full pr-10 pl-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-mono text-[#071B3A]"
+                    className="w-full pr-10 pl-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKeyInput((prev) => !prev)}
                     aria-label={showKeyInput ? 'Hide secret key' : 'Show secret key'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5A6B82] hover:text-[#071B3A]"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
                   >
                     {showKeyInput ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -734,7 +829,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                 <button
                   type="submit"
                   disabled={savingKey || !secretKeyInput.trim()}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#071B3A] hover:bg-[#102D52] text-white flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-full text-xs font-extrabold bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                 >
                   {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
                   {savingKey ? 'Verifying...' : 'Verify & Save Key'}
@@ -746,7 +841,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
       </div>
 
       <div className="ios-card p-6 space-y-3">
-        <h4 className="font-bold text-sm text-[#071B3A]">Connected Supabase Tables (17)</h4>
+        <h4 className="font-bold text-sm text-white">Connected Supabase Tables (17)</h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {SUPABASE_TABLES.map((table) => {
             const localCount = Array.isArray(snapshot[table]) ? snapshot[table]!.length : 0;
@@ -754,16 +849,16 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
             return (
               <div
                 key={table}
-                className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1.5"
+                className="p-3 rounded-xl bg-[#151520] border border-white/10 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#071B3A] truncate">{TABLE_LABELS[table]}</p>
-                    <p className="text-[10px] font-mono text-[#5A6B82] truncate">{table}</p>
+                    <p className="text-xs font-bold text-white truncate">{TABLE_LABELS[table]}</p>
+                    <p className="text-[10px] font-mono text-zinc-400 truncate">{table}</p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="text-xs font-extrabold text-[#071B3A] tabular-nums">
-                      {remoteCount} <span className="text-[10px] font-medium text-[#5A6B82]">/ {localCount} local</span>
+                    <p className="text-xs font-extrabold text-[#C8F900] tabular-nums">
+                      {remoteCount} <span className="text-[10px] font-medium text-zinc-400">/ {localCount} local</span>
                     </p>
                   </div>
                 </div>
@@ -776,22 +871,22 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
       <div className="ios-card p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="font-bold text-sm text-[#071B3A]">One-Time SQL Setup (Realtime, Media Bucket &amp; RLS)</h4>
-            <p className="text-xs text-[#5A6B82]">
+            <h4 className="font-bold text-sm text-white">One-Time SQL Setup (Realtime, Media Bucket &amp; RLS)</h4>
+            <p className="text-xs text-zinc-400">
               Run once in Supabase Dashboard → SQL Editor to enable live WebSocket updates, create the public{' '}
-              <code className="font-mono text-[11px]">zedvevo-media</code> bucket, and allow direct admin writes without any Vercel secret key.
+              <code className="font-mono text-[11px] text-zinc-200">zedvevo-media</code> bucket, and allow direct admin writes without any Vercel secret key.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void handleCopySql()}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-full text-xs font-bold border border-white/15 bg-white/10 text-white hover:bg-white/15 flex items-center gap-1.5"
           >
-            {copiedSql ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedSql ? <Check className="w-3.5 h-3.5 text-[#C8F900]" /> : <Copy className="w-3.5 h-3.5" />}
             {copiedSql ? 'Copied' : 'Copy SQL'}
           </button>
         </div>
-        <pre className="p-3.5 rounded-2xl bg-[#071B3A] text-[#DBEAFE] text-[11px] font-mono overflow-x-auto leading-relaxed">
+        <pre className="p-3.5 rounded-2xl bg-[#05050A] border border-white/10 text-emerald-200 text-[11px] font-mono overflow-x-auto leading-relaxed">
           {REALTIME_SQL_SNIPPET}
         </pre>
       </div>

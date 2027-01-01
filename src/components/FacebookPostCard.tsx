@@ -82,7 +82,7 @@ function renderLinkedText(text: string): React.ReactNode {
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[#236BCE] hover:underline break-all"
+          className="text-[#C8F900] hover:underline break-all"
         >
           {part}
         </a>
@@ -205,7 +205,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
       <article
         id={`feed-post-${post.id}`}
         className={`ios-card p-5 card-3d space-y-3.5 border transition-all ${
-          isHighlighted ? 'ring-2 ring-[#236BCE] border-[#236BCE]' : 'border-[#236BCE]/15'
+          isHighlighted ? 'ring-2 ring-[#C8F900] border-[#C8F900]' : 'border-white/10'
         }`}
       >
         {/* Header: Page Picture, Page Name, and subtle "Facebook Page" source label */}
@@ -217,25 +217,25 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                 alt={displayName}
                 fallbackType="avatar"
                 fallbackLabel={displayName}
-                className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/15"
               />
             ) : (
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white font-bold flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#D946EF] to-[#9333EA] text-white font-bold flex items-center justify-center shrink-0">
                 {displayName.charAt(0).toUpperCase()}
               </div>
             )}
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h4 className="font-bold text-sm text-[#071B3A] truncate">
+                <h4 className="font-bold text-sm text-white truncate">
                   {displayName}
                 </h4>
               </div>
               <p
-                className="text-[11px] text-[#5A6B82] mt-0.5 flex items-center gap-1 flex-wrap"
+                className="text-[11px] text-zinc-400 mt-0.5 flex items-center gap-1 flex-wrap"
                 title={new Date(post.publishedAt).toLocaleString()}
               >
-                <Globe className="w-3 h-3 text-[#236BCE] shrink-0" />
+                <Globe className="w-3 h-3 text-[#C8F900] shrink-0" />
                 <span>Connected Page</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatPublishedLabel(post.publishedAt, post.publishedAtMs)}</span>
@@ -247,13 +247,13 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
 
         {/* Post text / caption */}
         {visibleMessage && (
-          <div className="text-sm text-[#142238] leading-relaxed whitespace-pre-line break-words">
+          <div className="text-sm text-zinc-200 leading-relaxed whitespace-pre-line break-words">
             {renderLinkedText(visibleMessage)}
             {isLongText && (
               <button
                 type="button"
                 onClick={() => setExpandedText((v) => !v)}
-                className="ml-1.5 text-xs font-bold text-[#236BCE] hover:underline"
+                className="ml-1.5 text-xs font-bold text-[#C8F900] hover:underline"
               >
                 {expandedText ? 'Show less' : 'Read more'}
               </button>
@@ -263,12 +263,12 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
 
         {/* Story fallback text when post has no message */}
         {!post.message && post.story && (
-          <p className="text-sm text-[#5A6B82] italic">{post.story}</p>
+          <p className="text-sm text-zinc-400 italic">{post.story}</p>
         )}
 
         {/* Video Attachment */}
         {post.mediaType === 'video' && (
-          <div className="relative rounded-2xl overflow-hidden bg-[#071B3A] border border-[#DCE6F2]">
+          <div className="relative rounded-2xl overflow-hidden bg-[#05050A] border border-white/10">
             {playableVideoUrl ? (
               <video
                 src={playableVideoUrl}
@@ -276,7 +276,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                 controls
                 playsInline
                 preload="metadata"
-                className="w-full max-h-[420px] object-contain bg-[#071B3A]"
+                className="w-full max-h-[420px] object-contain bg-[#05050A]"
               />
             ) : (
               <button
@@ -296,13 +296,13 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                     className="w-full max-h-96 object-cover group-hover:opacity-90 transition-opacity"
                   />
                 ) : (
-                  <div className="w-full h-56 bg-gradient-to-br from-[#071B3A] to-[#102D52] flex items-center justify-center" />
+                  <div className="w-full h-56 zed-discover-gradient flex items-center justify-center" />
                 )}
-                <div className="absolute inset-0 bg-[#071B3A]/45 flex flex-col items-center justify-center gap-2 text-white">
-                  <span className="w-14 h-14 rounded-full bg-[#236BCE] shadow-lg flex items-center justify-center group-hover:scale-105 transition-transform">
-                    <Play className="w-6 h-6 fill-current ml-0.5" />
+                <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center gap-2 text-white">
+                  <span className="w-14 h-14 rounded-full zed-btn-icon ring-2 ring-[#FACC15]/80 shadow-lg flex items-center justify-center group-hover:scale-105 transition-transform">
+                    <Play className="w-6 h-6 fill-current ml-0.5 text-[#FDE047]" />
                   </span>
-                  <span className="text-xs font-bold bg-[#071B3A]/80 px-3.5 py-1 rounded-full border border-white/15">
+                  <span className="text-xs font-bold bg-[#0B0B12]/85 px-3.5 py-1 rounded-full border border-white/15">
                     {fbVideoPluginSrc ? 'Play Video' : 'Video Unavailable'}
                   </span>
                 </div>
@@ -316,7 +316,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
           <button
             type="button"
             onClick={() => setLightboxIdx(0)}
-            className="block w-full rounded-2xl overflow-hidden bg-[#F5F7FA] border border-[#DCE6F2] text-left"
+            className="block w-full rounded-2xl overflow-hidden bg-[#151520] border border-white/10 text-left"
           >
             <SmartImage
               src={photoUrls[0]}
@@ -337,7 +337,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                   key={`${post.id}-img-${idx}`}
                   type="button"
                   onClick={() => setLightboxIdx(idx)}
-                  className={`relative overflow-hidden bg-[#F5F7FA] ${
+                  className={`relative overflow-hidden bg-[#151520] ${
                     photoUrls.length === 3 && idx === 0 ? 'col-span-2 aspect-[16/9]' : 'aspect-square'
                   }`}
                 >
@@ -348,7 +348,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                     className="w-full h-full object-cover hover:scale-[1.02] transition-transform"
                   />
                   {remaining > 0 && (
-                    <span className="absolute inset-0 bg-[#071B3A]/65 text-white font-display font-extrabold text-xl flex items-center justify-center">
+                    <span className="absolute inset-0 bg-black/70 text-white font-display font-extrabold text-xl flex items-center justify-center">
                       +{remaining}
                     </span>
                   )}
@@ -364,7 +364,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             href={linkTarget}
             target="_blank"
             rel="noopener noreferrer"
-            className="block rounded-2xl overflow-hidden border border-[#DCE6F2] bg-gradient-to-br from-[#F5F7FA] to-[#EDF3FC] hover:border-[#236BCE]/50 transition-colors"
+            className="block rounded-2xl overflow-hidden border border-white/10 bg-[#151520] hover:border-[#C8F900]/45 transition-colors"
           >
             {safeHref(linkAtt.imageUrl) && (
               <SmartImage
@@ -376,12 +376,12 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             )}
             <div className="p-3.5 space-y-1">
               {linkAtt.title && (
-                <p className="font-bold text-sm text-[#071B3A] line-clamp-2">{linkAtt.title}</p>
+                <p className="font-bold text-sm text-white line-clamp-2">{linkAtt.title}</p>
               )}
               {linkAtt.description && (
-                <p className="text-xs text-[#5A6B82] line-clamp-2">{linkAtt.description}</p>
+                <p className="text-xs text-zinc-400 line-clamp-2">{linkAtt.description}</p>
               )}
-              <p className="text-[11px] font-semibold text-[#236BCE] inline-flex items-center gap-1 pt-0.5">
+              <p className="text-[11px] font-semibold text-[#C8F900] inline-flex items-center gap-1 pt-0.5">
                 Open link <ExternalLink className="w-3 h-3" />
               </p>
             </div>
@@ -389,17 +389,17 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
         )}
 
         {/* Interactive Zedvevo Community Engagement Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#DCE6F2] text-xs font-semibold text-[#5A6B82]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10 text-xs font-semibold text-zinc-400">
           <div className="flex flex-wrap items-center gap-4 sm:gap-5">
             {onToggleLike && (
               <button
                 type="button"
                 onClick={() => onToggleLike(post)}
                 className={`min-h-[36px] inline-flex items-center gap-1.5 transition-colors ${
-                  isLiked ? 'text-[#236BCE] font-bold' : 'hover:text-[#236BCE]'
+                  isLiked ? 'text-[#C8F900] font-bold' : 'hover:text-[#C8F900]'
                 }`}
               >
-                <Heart className={`w-4 h-4 text-[#236BCE] ${isLiked ? 'fill-current' : ''}`} />
+                <Heart className={`w-4 h-4 ${isLiked ? 'text-[#C8F900] fill-current' : 'text-zinc-400'}`} />
                 <span className="tabular-nums">{formatCompactMetric(zedLikesCount)}</span>
               </button>
             )}
@@ -409,7 +409,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                 type="button"
                 onClick={() => void handleToggleComments()}
                 className={`min-h-[36px] inline-flex items-center gap-1.5 transition-colors ${
-                  commentsOpen ? 'text-[#071B3A] font-bold' : 'hover:text-[#071B3A]'
+                  commentsOpen ? 'text-white font-bold' : 'hover:text-white'
                 }`}
               >
                 <MessageSquare className="w-4 h-4" />
@@ -421,7 +421,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             <button
               type="button"
               onClick={() => onShare(post)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#236BCE] transition-colors"
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#C8F900] transition-colors"
             >
               <Share2 className="w-4 h-4" />
               <span>Share</span>
@@ -433,8 +433,8 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleSave(post)}
-                className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 rounded-xl transition-colors ${
-                  isSaved ? 'text-[#236BCE] bg-[#EDF3FC] font-bold' : 'hover:text-[#071B3A]'
+                className={`min-h-[36px] inline-flex items-center gap-1 px-3 rounded-full transition-colors ${
+                  isSaved ? 'text-[#05050A] bg-[#C8F900] font-extrabold' : 'hover:text-white'
                 }`}
               >
                 <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
@@ -446,16 +446,16 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
 
         {/* Per-page one-post-at-a-time navigation bar */}
         {pager && pager.total > 1 && (
-          <div className="flex items-center justify-between gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
+          <div className="flex items-center justify-between gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2">
             <button
               type="button"
               onClick={pager.onPrev}
               disabled={!pager.onPrev || pager.current <= 0}
-              className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#EDF3FC] disabled:opacity-40 border border-[#DCE6F2] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1 rounded-full bg-[#181826] hover:bg-white/10 disabled:opacity-40 border border-white/10 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
             >
-              <ChevronLeft className="w-3.5 h-3.5 text-[#236BCE]" /> Newer
+              <ChevronLeft className="w-3.5 h-3.5 text-[#C8F900]" /> Newer
             </button>
-            <span className="text-[11px] font-bold text-[#5A6B82] tabular-nums text-center truncate">
+            <span className="text-[11px] font-bold text-zinc-400 tabular-nums text-center truncate">
               Post {pager.current + 1} of {pager.total}
               {pager.pageLabel ? ` · ${pager.pageLabel}` : ''}
             </span>
@@ -463,16 +463,16 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
               type="button"
               onClick={pager.onNext}
               disabled={!pager.onNext || pager.current >= pager.total - 1}
-              className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#EDF3FC] disabled:opacity-40 border border-[#DCE6F2] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+              className="px-2.5 py-1 rounded-full bg-[#181826] hover:bg-white/10 disabled:opacity-40 border border-white/10 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
             >
-              Older <ChevronRight className="w-3.5 h-3.5 text-[#236BCE]" />
+              Older <ChevronRight className="w-3.5 h-3.5 text-[#C8F900]" />
             </button>
           </div>
         )}
 
         {/* Read-only Page stats (no outbound redirect to Facebook) */}
         {hasAnyFbStats && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 bg-[#151520] border border-white/10 rounded-xl px-3 py-1.5">
             <span>
               Page Reach:
               {fbReactionCount !== null ? ` ${formatCompactMetric(fbReactionCount)} reactions` : ''}
@@ -484,16 +484,16 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
 
         {/* Zedvevo Comments & Nested Replies Drawer */}
         {commentsOpen && (
-          <div className="pt-3 border-t border-[#DCE6F2] space-y-3">
+          <div className="pt-3 border-t border-white/10 space-y-3">
             {replyingTo && (
-              <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+              <div className="flex items-center justify-between bg-[#D946EF]/15 border border-[#D946EF]/35 text-zinc-200 text-xs px-3 py-1.5 rounded-xl">
                 <span>
-                  Replying to <strong>@{replyingTo.userName}</strong>
+                  Replying to <strong className="text-white">@{replyingTo.userName}</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => setReplyingTo(null)}
-                  className="text-[#236BCE] font-bold"
+                  className="text-[#C8F900] font-bold"
                 >
                   Cancel
                 </button>
@@ -501,7 +501,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             )}
 
             {!allowComments ? (
-              <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p className="text-xs font-semibold text-amber-200 bg-amber-500/15 border border-amber-400/35 rounded-xl px-3 py-2">
                 Comments are temporarily paused.
               </p>
             ) : onAddComment ? (
@@ -521,13 +521,13 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                       ? `Reply to @${replyingTo.userName} on Zedvevo...`
                       : 'Comment on Zedvevo...'
                   }
-                  className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
+                  className="flex-1 bg-[#151520] border border-white/15 rounded-full px-4 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900] min-h-[40px]"
                 />
                 <button
                   type="button"
                   disabled={commentSubmitting || !commentInput.trim()}
                   onClick={() => void handleSubmitComment()}
-                  className="bg-[#071B3A] disabled:opacity-50 text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
+                  className="bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-50 text-[#05050A] text-xs font-extrabold px-4 py-2 rounded-full min-h-[40px]"
                 >
                   {commentSubmitting ? 'Sending...' : replyingTo ? 'Send Reply' : 'Comment'}
                 </button>
@@ -535,21 +535,21 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             ) : null}
 
             {commentsLoading ? (
-              <p className="text-xs text-[#5A6B82]">Loading Zedvevo comments...</p>
+              <p className="text-xs text-zinc-400">Loading Zedvevo comments...</p>
             ) : comments.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">No Zedvevo comments yet. Be the first to comment.</p>
+              <p className="text-xs text-zinc-400">No Zedvevo comments yet. Be the first to comment.</p>
             ) : (
               <div className="space-y-2.5">
                 {topComments.map((c) => {
                   const replies = repliesByParent.get(c.id) || [];
                   return (
                     <div key={c.id} className="space-y-1.5">
-                      <div className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                      <div className="bg-[#151520] border border-white/10 rounded-xl px-3 py-2">
                         <div className="flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={() => onSelectArtist && onSelectArtist(c.userId)}
-                            className="text-xs font-bold text-[#071B3A] hover:text-[#236BCE]"
+                            className="text-xs font-bold text-white hover:text-[#C8F900]"
                           >
                             {c.userName}
                           </button>
@@ -562,24 +562,24 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                                 userId: c.userId,
                               })
                             }
-                            className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                            className="text-[11px] font-bold text-[#C8F900] hover:underline"
                           >
                             Reply
                           </button>
                         </div>
-                        <p className="text-xs text-[#142238] mt-0.5">{c.content}</p>
+                        <p className="text-xs text-zinc-300 mt-0.5">{c.content}</p>
                       </div>
 
                       {replies.length > 0 && (
-                        <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                        <div className="pl-5 space-y-1.5 border-l-2 border-white/15 ml-2">
                           {replies.map((r) => (
-                            <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                            <div key={r.id} className="bg-[#151520] border border-white/10 rounded-xl px-3 py-2">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
-                                  <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                                <p className="text-xs font-bold text-white flex items-center gap-1">
+                                  <CornerDownRight className="w-3 h-3 text-[#C8F900]" />
                                   {r.userName}
                                   {r.replyToUserName && (
-                                    <span className="text-[11px] font-normal text-[#5A6B82]">
+                                    <span className="text-[11px] font-normal text-zinc-400">
                                       to @{r.replyToUserName}
                                     </span>
                                   )}
@@ -593,12 +593,12 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
                                       userId: r.userId,
                                     })
                                   }
-                                  className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                  className="text-[11px] font-bold text-[#C8F900] hover:underline"
                                 >
                                   Reply
                                 </button>
                               </div>
-                              <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                              <p className="text-xs text-zinc-300 mt-0.5">{r.content}</p>
                             </div>
                           ))}
                         </div>
@@ -615,7 +615,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
       {/* Photo Gallery Lightbox */}
       {lightboxIdx !== null && photoUrls[lightboxIdx] && (
         <div
-          className="fixed inset-0 z-50 bg-[#071B3A]/92 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setLightboxIdx(null)}
         >
           <button
@@ -666,7 +666,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
       {/* In-App Video Player Modal (plays inside Zedvevo, never redirects to Facebook) */}
       {videoModalOpen && fbVideoPluginSrc && (
         <div
-          className="fixed inset-0 z-50 bg-[#071B3A]/92 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
           onClick={() => setVideoModalOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -674,24 +674,24 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl bg-[#071B3A] border border-[#236BCE]/40 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            className="w-full max-w-4xl bg-[#11111A] border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#102D52] border-b border-white/10">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#151520] border-b border-white/10">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-xl bg-[#236BCE] text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0">
+                <span className="w-8 h-8 rounded-xl bg-[#C8F900] text-[#05050A] font-display font-extrabold text-sm flex items-center justify-center shrink-0">
                   Z
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold text-white truncate">
                     {videoAtt?.title || displayName}
                   </p>
-                  <p className="text-[11px] text-blue-200/80 truncate">{displayName} · In-App Player</p>
+                  <p className="text-[11px] text-zinc-400 truncate">{displayName} · In-App Player</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setVideoModalOpen(false)}
-                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 aria-label="Close video player"
               >
                 <X className="w-4 h-4" />
@@ -710,7 +710,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
             </div>
 
             {post.message && (
-              <div className="px-4 py-3 bg-[#071B3A] border-t border-white/10 text-xs text-blue-100/90 line-clamp-2">
+              <div className="px-4 py-3 bg-[#11111A] border-t border-white/10 text-xs text-zinc-300 line-clamp-2">
                 {post.message}
               </div>
             )}

@@ -156,8 +156,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   durationLabel,
   brandName = 'Zedvevo',
   brandLogoUrl,
-  primaryColor = '#071B3A',
-  accentColor = '#236BCE',
+  primaryColor = '#11111A',
+  accentColor = '#C8F900',
   preferences,
   defaultAutoplay,
   autoPlayOnOpen = true,
@@ -673,11 +673,11 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
           ? 'h-screen w-screen rounded-none bg-black'
           : isMiniTheater
             ? 'fixed bottom-20 right-4 z-40 w-[330px] sm:w-[400px] aspect-video rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.75)] border-2'
-            : 'aspect-video rounded-[24px] sm:rounded-[28px] shadow-[0_24px_65px_-14px_rgba(12,56,128,0.65)] border'
+            : 'aspect-video rounded-[24px] sm:rounded-[28px] shadow-[0_24px_65px_-14px_rgba(0,0,0,0.85)] border'
       }`}
       style={{
-        backgroundColor: '#020A17',
-        borderColor: `${accentColor}66`,
+        backgroundColor: '#05050A',
+        borderColor: 'rgba(255,255,255,0.14)',
       }}
     >
       {/* Underlying Real Playback Engine */}
@@ -732,7 +732,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
           className="absolute inset-0 w-full h-full object-contain bg-black cursor-pointer"
         />
       ) : (
-        <div className="absolute inset-0 flex items-center justify-center text-blue-200 text-xs">
+        <div className="absolute inset-0 flex items-center justify-center text-zinc-400 text-xs">
           Video source unavailable
         </div>
       )}
@@ -748,7 +748,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             fallbackType="video"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#041126]/85 via-[#041126]/20 to-[#041126]/55" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-[#05050A]/20 to-[#05050A]/55" />
         </div>
       )}
 
@@ -764,8 +764,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
 
       {/* Embed / Source Error State */}
       {embedError && (
-        <div className="absolute inset-0 z-30 bg-[#041126]/92 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center space-y-3">
-          <AlertCircle className="w-9 h-9 text-[#4B92FF]" />
+        <div className="absolute inset-0 z-30 bg-[#05050A]/92 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center space-y-3">
+          <AlertCircle className="w-9 h-9 text-[#C8F900]" />
           <p className="text-sm font-bold text-white max-w-md">{embedError}</p>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             {youtubeId && (
@@ -773,7 +773,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                 href={`https://www.youtube.com/watch?v=${youtubeId}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-4 py-2 rounded-full bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Open on YouTube
               </a>
@@ -799,7 +799,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
       >
         <div className="flex items-center gap-2">
           <div
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#041126]/75 backdrop-blur-md border border-white/15 shadow-lg text-xs font-bold text-white"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#05050A]/80 backdrop-blur-md border border-white/15 shadow-lg text-xs font-bold text-white"
             style={{ backgroundColor: `${primaryColor}CC` }}
           >
             {brandLogoUrl && (
@@ -813,7 +813,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             {isPlaying && (
               <span
                 className="w-2 h-2 rounded-full animate-pulse"
-                style={{ backgroundColor: '#60A5FA' }}
+                style={{ backgroundColor: '#C8F900' }}
               />
             )}
             <span>{isPlaying ? 'Now Playing' : isBuffering ? 'Buffering...' : 'Ready to Stream'}</span>
@@ -825,7 +825,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             <button
               type="button"
               onClick={() => setIsMiniTheater(false)}
-              className="min-h-[38px] px-2.5 rounded-xl bg-[#041126]/80 backdrop-blur-md border border-white/15 text-white text-[11px] font-bold hover:bg-white/15"
+              className="min-h-[38px] px-2.5 rounded-xl bg-[#05050A]/80 backdrop-blur-md border border-white/15 text-white text-[11px] font-bold hover:bg-white/15"
             >
               Dock
             </button>
@@ -839,8 +839,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             }}
             className={`min-h-[38px] min-w-[38px] rounded-xl backdrop-blur-md border flex items-center justify-center transition-colors ${
               captionsEnabled
-                ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                : 'bg-[#041126]/75 border-white/15 text-white/90 hover:bg-white/15'
+                ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                : 'bg-[#05050A]/75 border-white/15 text-white/90 hover:bg-white/15'
             }`}
           >
             <Captions className="w-4 h-4" />
@@ -857,8 +857,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               }}
               className={`min-h-[38px] min-w-[38px] rounded-xl backdrop-blur-md border flex items-center justify-center transition-colors ${
                 showSettings
-                  ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                  : 'bg-[#041126]/75 border-white/15 text-white/90 hover:bg-white/15'
+                  ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                  : 'bg-[#05050A]/75 border-white/15 text-white/90 hover:bg-white/15'
               }`}
             >
               <Settings className="w-4 h-4" />
@@ -867,10 +867,10 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             {showSettings && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 mt-2 w-64 max-h-[260px] overflow-y-auto rounded-2xl bg-[#041126]/95 backdrop-blur-2xl border border-[#236BCE]/50 shadow-2xl p-3 space-y-3 text-white z-40"
+                className="absolute right-0 mt-2 w-64 max-h-[260px] overflow-y-auto rounded-2xl bg-[#11111A]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-3 space-y-3 text-white z-40"
               >
                 <div>
-                  <p className="text-[11px] font-bold text-blue-200/80 mb-1.5">Quality</p>
+                  <p className="text-[11px] font-bold text-zinc-400 mb-1.5">Quality</p>
                   <div className="flex flex-wrap gap-1.5">
                     {availableQualities.slice(0, 5).map((q) => (
                       <button
@@ -879,8 +879,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                         onClick={() => handleChangeQuality(q)}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                           selectedQuality === q
-                            ? 'bg-[#236BCE] text-white'
-                            : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                            ? 'bg-[#C8F900] text-[#05050A]'
+                            : 'bg-white/10 text-zinc-200 hover:bg-white/20'
                         }`}
                       >
                         {QUALITY_LABELS[q] || q.toUpperCase()}
@@ -890,7 +890,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-bold text-blue-200/80 mb-1.5">Playback Speed</p>
+                  <p className="text-[11px] font-bold text-zinc-400 mb-1.5">Playback Speed</p>
                   <div className="flex flex-wrap gap-1">
                     {SPEED_OPTIONS.map((rate) => (
                       <button
@@ -899,8 +899,8 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                         onClick={() => handleChangeSpeed(rate)}
                         className={`px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums transition-colors ${
                           playbackRate === rate
-                            ? 'bg-[#236BCE] text-white'
-                            : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                            ? 'bg-[#C8F900] text-[#05050A]'
+                            : 'bg-white/10 text-zinc-200 hover:bg-white/20'
                         }`}
                       >
                         {rate}x
@@ -916,7 +916,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs font-semibold"
                   >
                     <span>Autoplay Next</span>
-                    <span className={`text-[11px] font-bold ${autoplayEnabled ? 'text-[#60A5FA]' : 'text-blue-200/60'}`}>
+                    <span className={`text-[11px] font-bold ${autoplayEnabled ? 'text-[#C8F900]' : 'text-zinc-500'}`}>
                       {autoplayEnabled ? 'ON' : 'OFF'}
                     </span>
                   </button>
@@ -926,7 +926,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs font-semibold"
                   >
                     <span>Subtitles / CC</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#60A5FA]">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C8F900]">
                       {captionsEnabled ? <Check className="w-3 h-3" /> : null}
                       {captionsEnabled ? 'ON' : 'OFF'}
                     </span>
@@ -940,7 +940,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs font-semibold"
                   >
                     <span>Picture-in-Picture</span>
-                    <PictureInPicture2 className="w-3.5 h-3.5 text-blue-200" />
+                    <PictureInPicture2 className="w-3.5 h-3.5 text-zinc-300" />
                   </button>
                   <button
                     type="button"
@@ -951,7 +951,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/10 text-xs font-semibold"
                   >
                     <span>Fullscreen</span>
-                    <Maximize className="w-3.5 h-3.5 text-blue-200" />
+                    <Maximize className="w-3.5 h-3.5 text-zinc-300" />
                   </button>
                 </div>
               </div>
@@ -965,7 +965,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               e.stopPropagation();
               void handleToggleFullscreen();
             }}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#041126]/75 backdrop-blur-md border border-white/15 text-white hover:bg-white/15 flex items-center justify-center transition-colors"
+            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#05050A]/75 backdrop-blur-md border border-white/15 text-white hover:bg-white/15 flex items-center justify-center transition-colors"
           >
             {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
           </button>
@@ -983,7 +983,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               e.stopPropagation();
               togglePlayPause();
             }}
-            className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#071B3A]/75 hover:bg-[#236BCE] backdrop-blur-md border-2 border-white/75 text-white flex items-center justify-center shadow-[0_0_32px_rgba(35,107,206,0.65)] transition-all active:scale-95"
+            className="pointer-events-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] flex items-center justify-center shadow-[0_0_32px_rgba(200,249,0,0.45)] transition-all active:scale-95"
           >
             <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
           </button>
@@ -993,24 +993,24 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
       {/* Bottom Glass Controls Bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-0 left-0 right-0 z-20 px-3 sm:px-4 pt-6 pb-2.5 sm:pb-3 bg-gradient-to-t from-[#020A17]/95 via-[#041126]/80 to-transparent transition-opacity duration-200 ${
+        className={`absolute bottom-0 left-0 right-0 z-20 px-3 sm:px-4 pt-6 pb-2.5 sm:pb-3 bg-gradient-to-t from-[#05050A]/95 via-[#05050A]/80 to-transparent transition-opacity duration-200 ${
           hudVisible || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
         {/* Timeline Scrubber */}
         <div className="relative flex items-center h-4 mb-1.5 group">
-          <div className="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
             <div
               className="h-full rounded-full transition-all duration-100"
               style={{
                 width: `${progressPct}%`,
-                background: `linear-gradient(90deg, ${accentColor}, #60A5FA)`,
-                boxShadow: `0 0 12px ${accentColor}`,
+                background: 'linear-gradient(90deg, #D946EF, #C8F900)',
+                boxShadow: '0 0 12px rgba(200,249,0,0.65)',
               }}
             />
           </div>
           <div
-            className="absolute w-3.5 h-3.5 rounded-full bg-white shadow-[0_0_10px_#60A5FA] pointer-events-none -translate-x-1/2"
+            className="absolute w-3.5 h-3.5 rounded-full bg-[#C8F900] shadow-[0_0_10px_#C8F900] pointer-events-none -translate-x-1/2"
             style={{ left: `${progressPct}%` }}
           />
           <input
@@ -1032,7 +1032,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               type="button"
               aria-label={isPlaying ? 'Pause' : 'Play'}
               onClick={togglePlayPause}
-              className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-white/15 flex items-center justify-center transition-colors"
+              className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-white/15 flex items-center justify-center transition-colors text-[#C8F900]"
             >
               {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current ml-0.5" />}
             </button>
@@ -1065,20 +1065,17 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                 step={0.05}
                 value={isMuted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                className="hidden sm:block w-16 md:w-20 accent-[#4B92FF] cursor-pointer h-1"
+                className="hidden sm:block w-16 md:w-20 accent-[#C8F900] cursor-pointer h-1"
               />
             </div>
 
-            <span className="text-[11px] sm:text-xs font-mono font-medium text-blue-100 tabular-nums whitespace-nowrap">
+            <span className="text-[11px] sm:text-xs font-mono font-medium text-zinc-300 tabular-nums whitespace-nowrap">
               {formatSeconds(currentTime)} / {duration > 0 ? formatSeconds(duration) : durationLabel || '00:00'}
             </span>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <span
-              className="px-2 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide text-white border border-white/20"
-              style={{ backgroundColor: accentColor }}
-            >
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide bg-[#C8F900] text-[#05050A]">
               {qualityBadgeLabel}
             </span>
 

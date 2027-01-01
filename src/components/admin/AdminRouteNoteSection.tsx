@@ -291,28 +291,28 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       {/* Header Banner */}
       <div className="ios-card p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Globe className="w-5 h-5 text-[#236BCE]" /> Music Distribution Access Management
+          <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+            <Globe className="w-5 h-5 text-[#C8F900]" /> Music Distribution Access Management
           </h3>
-          <p className="text-xs text-[#5A6B82]">
+          <p className="text-xs text-zinc-400">
             Track {activeFeeZmw > 0 ? `K${activeFeeZmw}` : 'FREE (K0)'} one-time Lipila payments, permanent artist entitlements, submitted releases, and audited manual portal access overrides. Administrators always access FREE (K0).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <form onSubmit={handleSaveDistributionPrice} className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5">
-            <label className="text-[11px] font-bold text-[#071B3A] whitespace-nowrap">Price (ZMW):</label>
+          <form onSubmit={handleSaveDistributionPrice} className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-full px-3 py-1.5">
+            <label className="text-[11px] font-bold text-zinc-200 whitespace-nowrap">Price (ZMW):</label>
             <input
               type="number"
               min={0}
               step="1"
               value={priceInput}
               onChange={(e) => setPriceInput(e.target.value)}
-              className="w-20 bg-white border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-extrabold text-[#142238]"
+              className="w-20 bg-[#0B0B12] border border-white/15 rounded-full px-2.5 py-1 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="submit"
               disabled={savingPrice}
-              className="px-3 py-1 rounded-lg bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-[11px] font-bold disabled:opacity-60 whitespace-nowrap"
+              className="px-3.5 py-1 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-[11px] font-extrabold disabled:opacity-60 whitespace-nowrap"
             >
               {savingPrice ? 'Saving...' : 'Save'}
             </button>
@@ -321,7 +321,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
             type="button"
             disabled={loading}
             onClick={() => void loadOverview()}
-            className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+            className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -331,11 +331,11 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
 
       {/* Database Migration Notice (honest, non-blocking) */}
       {data && !data.nativeTableConnected && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+        <div className="rounded-2xl border border-amber-400/35 bg-amber-500/15 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
           <div>
-            <p className="font-bold">Running on Supabase persistent app_settings store</p>
-            <p className="text-[11px] mt-0.5 leading-relaxed">
+            <p className="font-bold text-amber-100">Running on Supabase persistent app_settings store</p>
+            <p className="text-[11px] mt-0.5 leading-relaxed text-amber-200/90">
               Entitlements and transactions are saved permanently in Supabase right now. To enable the dedicated relational table with SQL RLS policies, run the distribution access migration in your Supabase SQL Editor — the backend will sync into it automatically.
             </p>
           </div>
@@ -345,34 +345,34 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Artists With Access</p>
-          <p className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+          <p className="text-[11px] font-semibold text-zinc-400">Artists With Access</p>
+          <p className="text-2xl font-extrabold text-emerald-400 mt-1 tabular-nums">
             {summary?.totalUnlockedArtists ?? 0}
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">
+          <p className="text-[11px] font-semibold text-zinc-400">
             {activeFeeZmw > 0 ? `Successful K${activeFeeZmw} Payments` : 'Successful Payments'}
           </p>
-          <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+          <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">
             {summary?.totalPaidPayments ?? 0}
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Verified Revenue</p>
-          <p className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+          <p className="text-[11px] font-semibold text-zinc-400">Verified Revenue</p>
+          <p className="text-2xl font-extrabold text-[#C8F900] mt-1 tabular-nums">
             K{(summary?.totalRevenueZmw ?? 0).toLocaleString()} ZMW
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Pending Transactions</p>
-          <p className="text-2xl font-extrabold text-amber-600 mt-1 tabular-nums">
+          <p className="text-[11px] font-semibold text-zinc-400">Pending Transactions</p>
+          <p className="text-2xl font-extrabold text-amber-400 mt-1 tabular-nums">
             {summary?.pendingTransactions ?? 0}
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Failed Transactions</p>
-          <p className="text-2xl font-extrabold text-rose-600 mt-1 tabular-nums">
+          <p className="text-[11px] font-semibold text-zinc-400">Failed Transactions</p>
+          <p className="text-2xl font-extrabold text-rose-400 mt-1 tabular-nums">
             {summary?.failedTransactions ?? 0}
           </p>
         </div>
@@ -381,14 +381,14 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       {/* Search Bar */}
       <div className="ios-card p-5 space-y-4">
         <div className="flex flex-col sm:flex-row gap-3">
-          <div className="flex items-center gap-2 flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-            <Search className="w-4 h-4 text-[#5A6B82]" />
+          <div className="flex items-center gap-2 flex-1 bg-[#151520] border border-white/15 rounded-full px-3.5 py-2 focus-within:border-[#C8F900]">
+            <Search className="w-4 h-4 text-zinc-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by artist name, email, user ID, or transaction reference..."
-              className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+              className="w-full bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
             />
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -397,10 +397,10 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                 key={f}
                 type="button"
                 onClick={() => setStatusFilter(f)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold capitalize ${
                   statusFilter === f
-                    ? 'bg-[#071B3A] text-white'
-                    : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                    ? 'bg-[#C8F900] text-[#05050A]'
+                    : 'bg-[#151520] border border-white/15 text-zinc-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 {f}
@@ -412,13 +412,13 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
         {/* Manual Portal Access Grant Form */}
         <form
           onSubmit={handleManualGrantSubmit}
-          className="rounded-2xl border border-[#DCE6F2] bg-[#F8FAFD] p-4 space-y-3"
+          className="rounded-2xl border border-white/10 bg-[#0B0B12] p-4 space-y-3"
         >
           <div>
-            <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> Manual Portal Access Grant (Audited)
+            <h4 className="text-xs font-extrabold text-white flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#C8F900]" /> Manual Portal Access Grant (Audited)
             </h4>
-            <p className="text-[11px] text-[#5A6B82] mt-0.5">
+            <p className="text-[11px] text-zinc-400 mt-0.5">
               Grants Zedvevo Music Distribution studio access only. Never marks unverified payments as paid. Every action is logged permanently.
             </p>
           </div>
@@ -434,11 +434,11 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                   setManualName(found.displayName);
                 }
               }}
-              className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C8F900]"
             >
-              <option value="">Select artist account...</option>
+              <option value="" className="bg-[#151520] text-white">Select artist account...</option>
               {users.map((u) => (
-                <option key={u.uid} value={u.uid}>
+                <option key={u.uid} value={u.uid} className="bg-[#151520] text-white">
                   {u.displayName} ({u.email || u.uid.slice(0, 8)})
                 </option>
               ))}
@@ -448,7 +448,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
               value={manualUserId}
               onChange={(e) => setManualUserId(e.target.value)}
               placeholder="Or paste Artist User ID"
-              className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+              className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <input
               type="text"
@@ -456,12 +456,12 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
               value={manualReason}
               onChange={(e) => setManualReason(e.target.value)}
               placeholder="Mandatory audit reason..."
-              className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
             <button
               type="submit"
               disabled={busyAction === 'manual_grant'}
-              className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              className="bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold px-4 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
               <UserCheck className="w-3.5 h-3.5" /> Grant Portal Access
             </button>
@@ -471,15 +471,15 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
 
       {/* Artist Entitlements Table */}
       <div className="ios-card p-6 space-y-4">
-        <h4 className="font-display text-sm font-extrabold text-[#071B3A]">
+        <h4 className="font-display text-sm font-extrabold text-white">
           Permanent Artist Entitlements ({filteredEntitlements.length})
         </h4>
         {filteredEntitlements.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No distribution entitlements recorded yet.</p>
+          <p className="text-xs text-zinc-400 py-6 text-center">No distribution entitlements recorded yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] uppercase tracking-wider text-[#5A6B82] border-b border-[#DCE6F2]">
+              <thead className="text-[11px] uppercase tracking-wider text-zinc-400 border-b border-white/10">
                 <tr>
                   <th className="py-2 pr-4">Artist</th>
                   <th className="py-2 pr-4">Reference</th>
@@ -489,24 +489,24 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                   <th className="py-2 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF3FC]">
+              <tbody className="divide-y divide-white/10">
                 {filteredEntitlements.map((e) => (
                   <tr key={e.userId}>
                     <td className="py-3 pr-4">
-                      <p className="font-bold text-[#071B3A]">{e.displayName || 'Artist'}</p>
-                      <p className="text-[11px] text-[#5A6B82]">{e.userEmail || e.userId}</p>
+                      <p className="font-bold text-white">{e.displayName || 'Artist'}</p>
+                      <p className="text-[11px] text-zinc-400">{e.userEmail || e.userId}</p>
                     </td>
-                    <td className="py-3 pr-4 font-mono text-[11px] text-[#142238] whitespace-nowrap">
+                    <td className="py-3 pr-4 font-mono text-[11px] text-zinc-200 whitespace-nowrap">
                       {e.paymentReference}
                     </td>
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
                           e.paymentStatus === 'paid'
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
                             : e.paymentStatus === 'admin_grant'
-                              ? 'bg-sky-100 text-sky-800'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'bg-[#D946EF]/15 text-[#F0ABFC] border border-[#D946EF]/35'
+                              : 'bg-white/10 text-zinc-300 border border-white/15'
                         }`}
                       >
                         {e.paymentStatus === 'admin_grant' ? 'admin grant (unpaid)' : e.paymentStatus}
@@ -514,16 +514,16 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                     </td>
                     <td className="py-3 pr-4 whitespace-nowrap">
                       {e.accessGranted ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                        <span className="inline-flex items-center gap-1 text-emerald-400 font-bold">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Active
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-rose-600 font-bold">
+                        <span className="inline-flex items-center gap-1 text-rose-400 font-bold">
                           <XCircle className="w-3.5 h-3.5" /> Revoked
                         </span>
                       )}
                     </td>
-                    <td className="py-3 pr-4 text-[#5A6B82] whitespace-nowrap">
+                    <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">
                       {fmtDate(e.accessGrantedAt || e.updatedAt)}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap">
@@ -532,7 +532,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                           type="button"
                           disabled={busyAction === `revoke_${e.userId}`}
                           onClick={() => void handleToggleAccess(e.userId, 'revoke', e.displayName, e.userEmail)}
-                          className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <UserX className="w-3 h-3" /> Revoke
                         </button>
@@ -541,7 +541,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                           type="button"
                           disabled={busyAction === `grant_${e.userId}`}
                           onClick={() => void handleToggleAccess(e.userId, 'grant', e.displayName, e.userEmail)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <UserCheck className="w-3 h-3" /> Grant
                         </button>
@@ -557,15 +557,15 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
 
       {/* Transactions Table */}
       <div className="ios-card p-6 space-y-4">
-        <h4 className="font-display text-sm font-extrabold text-[#071B3A]">
+        <h4 className="font-display text-sm font-extrabold text-white">
           Lipila Distribution Payment Transactions ({filteredTransactions.length})
         </h4>
         {filteredTransactions.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No matching distribution transactions found.</p>
+          <p className="text-xs text-zinc-400 py-6 text-center">No matching distribution transactions found.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] uppercase tracking-wider text-[#5A6B82] border-b border-[#DCE6F2]">
+              <thead className="text-[11px] uppercase tracking-wider text-zinc-400 border-b border-white/10">
                 <tr>
                   <th className="py-2 pr-4">Reference</th>
                   <th className="py-2 pr-4">Artist</th>
@@ -576,38 +576,38 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                   <th className="py-2 text-right">Verify</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF3FC]">
+              <tbody className="divide-y divide-white/10">
                 {filteredTransactions.map((tx) => (
                   <tr key={tx.paymentReference}>
-                    <td className="py-3 pr-4 font-mono text-[11px] text-[#142238] whitespace-nowrap">
+                    <td className="py-3 pr-4 font-mono text-[11px] text-zinc-200 whitespace-nowrap">
                       {tx.paymentReference}
                     </td>
                     <td className="py-3 pr-4">
-                      <p className="font-bold text-[#071B3A]">{tx.displayName || 'Artist'}</p>
-                      <p className="text-[11px] text-[#5A6B82]">
+                      <p className="font-bold text-white">{tx.displayName || 'Artist'}</p>
+                      <p className="text-[11px] text-zinc-400">
                         {tx.userEmail}
                         {tx.phoneNumber ? ` · ${tx.phoneNumber}` : ''}
                       </p>
                     </td>
-                    <td className="py-3 pr-4 font-bold text-[#071B3A] whitespace-nowrap tabular-nums">
+                    <td className="py-3 pr-4 font-bold text-[#C8F900] whitespace-nowrap tabular-nums">
                       K{tx.amount} {tx.currency}
                     </td>
-                    <td className="py-3 pr-4 text-[#5A6B82] whitespace-nowrap">{tx.paymentMethod}</td>
+                    <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">{tx.paymentMethod}</td>
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
                           tx.status === 'paid'
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35'
                             : tx.status === 'pending'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-rose-100 text-rose-800'
+                              ? 'bg-amber-500/15 text-amber-300 border border-amber-400/35'
+                              : 'bg-rose-500/15 text-rose-300 border border-rose-400/35'
                         }`}
                       >
                         {tx.status === 'pending' && <Clock className="w-3 h-3" />}
                         {tx.status}
                       </span>
                     </td>
-                    <td className="py-3 pr-4 text-[#5A6B82] whitespace-nowrap">
+                    <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">
                       {fmtDate(tx.verifiedAt || tx.createdAt)}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap">
@@ -616,13 +616,13 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                           type="button"
                           disabled={busyAction === `verify_${tx.paymentReference}`}
                           onClick={() => void handleVerifyPending(tx.paymentReference)}
-                          className="px-3 py-1.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#236BCE] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-[#C8F900] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <RefreshCw className={`w-3 h-3 ${busyAction === `verify_${tx.paymentReference}` ? 'animate-spin' : ''}`} />
                           Check Lipila
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#8B9BB2]">—</span>
+                        <span className="text-[11px] text-zinc-500">—</span>
                       )}
                     </td>
                   </tr>
@@ -636,15 +636,15 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       {/* Submitted Distribution Releases */}
       <div className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Disc3 className="w-4 h-4 text-[#236BCE]" /> Submitted Distribution Releases ({filteredReleases.length})
+          <h4 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+            <Disc3 className="w-4 h-4 text-[#C8F900]" /> Submitted Distribution Releases ({filteredReleases.length})
           </h4>
-          <span className="text-[11px] font-semibold text-[#5A6B82]">
+          <span className="text-[11px] font-semibold text-zinc-400">
             Synced directly from Zedvevo Distribution Studio
           </span>
         </div>
         {filteredReleases.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No artist releases submitted yet.</p>
+          <p className="text-xs text-zinc-400 py-6 text-center">No artist releases submitted yet.</p>
         ) : (
           <div className="space-y-3">
             {filteredReleases.map((rel) => {
@@ -652,34 +652,34 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
               return (
                 <div
                   key={rel.id}
-                  className="rounded-2xl border border-[#DCE6F2] bg-[#F8FAFD] p-4 flex flex-col lg:flex-row lg:items-center gap-4"
+                  className="rounded-2xl border border-white/10 bg-[#0B0B12] p-4 flex flex-col lg:flex-row lg:items-center gap-4"
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     {rel.coverArtUrl ? (
                       <img
                         src={rel.coverArtUrl}
                         alt={rel.title}
-                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#DCE6F2]"
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-white/15"
                       />
                     ) : (
-                      <div className="w-14 h-14 rounded-xl bg-[#EDF3FC] flex items-center justify-center shrink-0">
-                        <Disc3 className="w-6 h-6 text-[#236BCE]" />
+                      <div className="w-14 h-14 rounded-xl bg-[#151520] border border-white/10 flex items-center justify-center shrink-0">
+                        <Disc3 className="w-6 h-6 text-[#C8F900]" />
                       </div>
                     )}
                     <div className="min-w-0 space-y-0.5">
-                      <p className="font-extrabold text-sm text-[#071B3A] truncate">
+                      <p className="font-extrabold text-sm text-white truncate">
                         {rel.title}{' '}
-                        <span className="text-[11px] font-bold text-[#236BCE]">({rel.releaseType})</span>
+                        <span className="text-[11px] font-bold text-[#C8F900]">({rel.releaseType})</span>
                       </p>
-                      <p className="text-[11px] text-[#5A6B82]">
+                      <p className="text-[11px] text-zinc-400">
                         {rel.artistName} · {rel.userEmail || rel.userId}
                       </p>
-                      <p className="text-[11px] text-[#5A6B82]">
-                        Genre: <strong className="text-[#142238]">{rel.genre}</strong> · Release: {rel.releaseDate || 'TBD'} ·{' '}
+                      <p className="text-[11px] text-zinc-400">
+                        Genre: <strong className="text-zinc-200">{rel.genre}</strong> · Release: {rel.releaseDate || 'TBD'} ·{' '}
                         {rel.trackTitles.length} track{rel.trackTitles.length === 1 ? '' : 's'}
                       </p>
                       {rel.stores.length > 0 && (
-                        <p className="text-[10px] text-[#5A6B82] truncate">
+                        <p className="text-[10px] text-zinc-500 truncate">
                           Stores: {rel.stores.join(', ')}
                         </p>
                       )}
@@ -697,13 +697,13 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                           },
                         }))
                       }
-                      className="bg-white border border-[#DCE6F2] rounded-xl px-2.5 py-2 text-xs font-bold text-[#071B3A]"
+                      className="bg-[#151520] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                     >
-                      <option value="draft">Draft</option>
-                      <option value="submitted">Submitted</option>
-                      <option value="in_review">In Review</option>
-                      <option value="live">Live</option>
-                      <option value="needs_changes">Needs Changes</option>
+                      <option value="draft" className="bg-[#151520] text-white">Draft</option>
+                      <option value="submitted" className="bg-[#151520] text-white">Submitted</option>
+                      <option value="in_review" className="bg-[#151520] text-white">In Review</option>
+                      <option value="live" className="bg-[#151520] text-white">Live</option>
+                      <option value="needs_changes" className="bg-[#151520] text-white">Needs Changes</option>
                     </select>
                     <input
                       type="text"
@@ -715,13 +715,13 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                         }))
                       }
                       placeholder="Optional note to artist..."
-                      className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <button
                       type="button"
                       disabled={busyAction === `rel_${rel.id}`}
                       onClick={() => void handleUpdateReleaseStatus(rel)}
-                      className="px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold whitespace-nowrap disabled:opacity-50"
+                      className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
                     >
                       {busyAction === `rel_${rel.id}` ? 'Saving...' : 'Update'}
                     </button>

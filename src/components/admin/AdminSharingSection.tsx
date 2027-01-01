@@ -319,10 +319,10 @@ export const AdminSharingSection: React.FC<{
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="ios-card p-6 bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1D4F91] text-white space-y-2">
+      <div className="ios-card p-6 zed-discover-gradient text-white space-y-2 border border-white/15">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold text-[#93C5FD] flex items-center gap-1.5">
+            <p className="text-xs font-bold text-white/85 flex items-center gap-1.5">
               <Globe className="w-4 h-4" /> Universal Social Sharing &amp; WhatsApp Previews
             </p>
             <h3 className="font-display text-xl font-extrabold mt-1">
@@ -334,7 +334,7 @@ export const AdminSharingSection: React.FC<{
               type="button"
               disabled={refreshingCache}
               onClick={() => void handleRefreshCache()}
-              className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 border border-white/20 disabled:opacity-50"
+              className="px-4 py-2 rounded-full bg-[#05050A]/70 hover:bg-[#05050A] text-white text-xs font-bold inline-flex items-center gap-1.5 border border-white/20 disabled:opacity-50"
             >
               {refreshingCache ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               Refresh Preview Cache
@@ -343,19 +343,19 @@ export const AdminSharingSection: React.FC<{
               href={`https://developers.facebook.com/tools/debug/?q=${encodeURIComponent(fullShareUrl)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               Facebook Debugger <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
         </div>
-        <p className="text-xs text-blue-100 leading-relaxed max-w-3xl">
+        <p className="text-xs text-white/85 leading-relaxed max-w-3xl">
           Every public song, video, podcast, episode, artist, profile, awards nominee, feed post, and homepage URL
           returns server-rendered Open Graph HTML plus a crisp 1200×630 JPEG &amp; WebP preview card for WhatsApp,
           Facebook, Telegram, and Messenger crawlers.
         </p>
         {cacheNote && (
-          <div className="mt-2 text-xs bg-amber-500/20 border border-amber-300/40 rounded-xl px-3.5 py-2 text-amber-100">
+          <div className="mt-2 text-xs bg-[#05050A]/50 border border-amber-300/40 rounded-xl px-3.5 py-2 text-amber-200">
             {cacheNote}
           </div>
         )}
@@ -365,71 +365,71 @@ export const AdminSharingSection: React.FC<{
         {/* Default Branding Form */}
         <form onSubmit={handleSaveConfig} className="ios-card p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#236BCE]" /> Default Sharing Branding
+            <h4 className="font-bold text-sm text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#C8F900]" /> Default Sharing Branding
             </h4>
             {config.cacheVersion && (
-              <span className="text-[11px] font-semibold text-[#5A6B82] tabular-nums">
+              <span className="text-[11px] font-semibold text-zinc-400 tabular-nums">
                 Version: v{config.cacheVersion}
               </span>
             )}
           </div>
 
           {loadingConfig ? (
-            <div className="py-10 text-center text-xs text-[#5A6B82]">Loading sharing config...</div>
+            <div className="py-10 text-center text-xs text-zinc-400">Loading sharing config...</div>
           ) : (
             <>
               <div className="grid sm:grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs font-semibold text-[#142238]">
+                <label className="space-y-1 text-xs font-semibold text-zinc-300">
                   Site Name
                   <input
                     type="text"
                     value={config.siteName}
                     onChange={(e) => setConfig((p) => ({ ...p, siteName: e.target.value }))}
-                    className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs focus:border-[#236BCE] focus:outline-none"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs text-white focus:border-[#C8F900] focus:outline-none"
                   />
                 </label>
-                <label className="space-y-1 text-xs font-semibold text-[#142238]">
+                <label className="space-y-1 text-xs font-semibold text-zinc-300">
                   Domain Footer Label
                   <input
                     type="text"
                     value={config.domainLabel}
                     onChange={(e) => setConfig((p) => ({ ...p, domainLabel: e.target.value }))}
-                    className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs focus:border-[#236BCE] focus:outline-none"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs text-white focus:border-[#C8F900] focus:outline-none"
                   />
                 </label>
               </div>
 
-              <label className="block space-y-1 text-xs font-semibold text-[#142238]">
+              <label className="block space-y-1 text-xs font-semibold text-zinc-300">
                 Default Homepage Share Title
                 <input
                   type="text"
                   value={config.defaultTitle}
                   onChange={(e) => setConfig((p) => ({ ...p, defaultTitle: e.target.value }))}
-                  className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs focus:border-[#236BCE] focus:outline-none"
+                  className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs text-white focus:border-[#C8F900] focus:outline-none"
                 />
               </label>
 
-              <label className="block space-y-1 text-xs font-semibold text-[#142238]">
+              <label className="block space-y-1 text-xs font-semibold text-zinc-300">
                 Default Homepage Description
                 <textarea
                   rows={3}
                   value={config.defaultDescription}
                   onChange={(e) => setConfig((p) => ({ ...p, defaultDescription: e.target.value }))}
-                  className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs focus:border-[#236BCE] focus:outline-none"
+                  className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs text-white focus:border-[#C8F900] focus:outline-none"
                 />
               </label>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#142238]">Default Logo / Fallback Artwork</label>
+                <label className="block text-xs font-semibold text-zinc-300">Default Logo / Fallback Artwork</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={config.defaultLogoUrl}
                     onChange={(e) => setConfig((p) => ({ ...p, defaultLogoUrl: e.target.value }))}
-                    className="flex-1 rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs focus:border-[#236BCE] focus:outline-none"
+                    className="flex-1 rounded-xl bg-[#151520] border border-white/15 px-3 py-2 text-xs text-white focus:border-[#C8F900] focus:outline-none"
                   />
-                  <label className="px-3 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                  <label className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
                     {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                     Upload
                     <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} className="hidden" />
@@ -438,37 +438,37 @@ export const AdminSharingSection: React.FC<{
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs font-semibold text-[#142238]">
-                  Primary Navy Color
+                <label className="space-y-1 text-xs font-semibold text-zinc-300">
+                  Primary Backdrop Color
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
                       value={config.primaryColor}
                       onChange={(e) => setConfig((p) => ({ ...p, primaryColor: e.target.value }))}
-                      className="h-9 w-12 rounded-lg border border-[#DCE6F2] p-0.5 cursor-pointer"
+                      className="h-9 w-12 rounded-lg border border-white/15 bg-[#151520] p-0.5 cursor-pointer"
                     />
                     <input
                       type="text"
                       value={config.primaryColor}
                       onChange={(e) => setConfig((p) => ({ ...p, primaryColor: e.target.value }))}
-                      className="flex-1 rounded-xl border border-[#DCE6F2] px-2.5 py-2 text-xs font-mono"
+                      className="flex-1 rounded-xl bg-[#151520] border border-white/15 px-2.5 py-2 text-xs font-mono text-white focus:border-[#C8F900] focus:outline-none"
                     />
                   </div>
                 </label>
-                <label className="space-y-1 text-xs font-semibold text-[#142238]">
-                  Accent Blue Color
+                <label className="space-y-1 text-xs font-semibold text-zinc-300">
+                  Accent Lime Color
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
                       value={config.accentColor}
                       onChange={(e) => setConfig((p) => ({ ...p, accentColor: e.target.value }))}
-                      className="h-9 w-12 rounded-lg border border-[#DCE6F2] p-0.5 cursor-pointer"
+                      className="h-9 w-12 rounded-lg border border-white/15 bg-[#151520] p-0.5 cursor-pointer"
                     />
                     <input
                       type="text"
                       value={config.accentColor}
                       onChange={(e) => setConfig((p) => ({ ...p, accentColor: e.target.value }))}
-                      className="flex-1 rounded-xl border border-[#DCE6F2] px-2.5 py-2 text-xs font-mono"
+                      className="flex-1 rounded-xl bg-[#151520] border border-white/15 px-2.5 py-2 text-xs font-mono text-white focus:border-[#C8F900] focus:outline-none"
                     />
                   </div>
                 </label>
@@ -477,7 +477,7 @@ export const AdminSharingSection: React.FC<{
               <button
                 type="submit"
                 disabled={savingConfig}
-                className="w-full py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#236BCE] text-white text-xs font-extrabold transition-colors disabled:opacity-50"
+                className="w-full py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold transition-colors disabled:opacity-50"
               >
                 {savingConfig ? 'Saving Branding...' : 'Save Branding & Regenerate Cache Version'}
               </button>
@@ -488,13 +488,13 @@ export const AdminSharingSection: React.FC<{
         {/* Live 1200x630 WhatsApp Card Simulator */}
         <div className="ios-card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-2">
-              <ImageIcon className="w-4 h-4 text-[#236BCE]" /> Live WhatsApp Preview Card
+            <h4 className="font-bold text-sm text-white flex items-center gap-2">
+              <ImageIcon className="w-4 h-4 text-[#C8F900]" /> Live WhatsApp Preview Card
             </h4>
             <button
               type="button"
               onClick={() => void handleRunDiagnose(sharePath)}
-              className="text-[11px] font-bold text-[#236BCE] hover:underline"
+              className="text-[11px] font-bold text-[#C8F900] hover:underline"
             >
               Inspect Crawler Tags
             </button>
@@ -504,28 +504,28 @@ export const AdminSharingSection: React.FC<{
             <select
               value={previewType}
               onChange={(e) => setPreviewType(e.target.value as ShareContentType)}
-              className="rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs font-semibold bg-white"
+              className="rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold bg-[#151520] text-white focus:outline-none focus:border-[#C8F900]"
             >
-              <option value="home">Homepage</option>
-              <option value="song">Song</option>
-              <option value="video">Video</option>
-              <option value="podcast">Podcast Show</option>
-              <option value="artist">Artist Profile</option>
-              <option value="nominee">Awards Nominee</option>
-              <option value="awards">Local Awards</option>
-              <option value="post">Feed Post</option>
+              <option value="home" className="bg-[#151520] text-white">Homepage</option>
+              <option value="song" className="bg-[#151520] text-white">Song</option>
+              <option value="video" className="bg-[#151520] text-white">Video</option>
+              <option value="podcast" className="bg-[#151520] text-white">Podcast Show</option>
+              <option value="artist" className="bg-[#151520] text-white">Artist Profile</option>
+              <option value="nominee" className="bg-[#151520] text-white">Awards Nominee</option>
+              <option value="awards" className="bg-[#151520] text-white">Local Awards</option>
+              <option value="post" className="bg-[#151520] text-white">Feed Post</option>
             </select>
 
             <select
               value={previewKey}
               onChange={(e) => setPreviewKey(e.target.value)}
-              className="rounded-xl border border-[#DCE6F2] px-3 py-2 text-xs font-semibold bg-white"
+              className="rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold bg-[#151520] text-white focus:outline-none focus:border-[#C8F900]"
             >
               {sampleOptions.length === 0 ? (
-                <option value="home">No published items yet</option>
+                <option value="home" className="bg-[#151520] text-white">No published items yet</option>
               ) : (
                 sampleOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
+                  <option key={opt.value} value={opt.value} className="bg-[#151520] text-white">
                     {opt.label}
                   </option>
                 ))
@@ -534,24 +534,24 @@ export const AdminSharingSection: React.FC<{
           </div>
 
           {/* Simulated WhatsApp bubble */}
-          <div className="rounded-2xl bg-[#E7FFDB] p-3 border border-[#CBE8BA] space-y-2">
-            <div className="rounded-xl overflow-hidden bg-white shadow-sm border border-black/5">
+          <div className="rounded-2xl bg-[#005C4B]/35 p-3 border border-emerald-400/25 space-y-2">
+            <div className="rounded-xl overflow-hidden bg-[#151520] shadow-sm border border-white/10">
               <img
                 src={ogCardUrl}
                 alt="1200x630 Open Graph preview card"
-                className="w-full aspect-[1200/630] object-cover bg-[#071B3A]"
+                className="w-full aspect-[1200/630] object-cover bg-[#05050A]"
               />
-              <div className="p-2.5 space-y-0.5 bg-[#F7F9FC]">
-                <p className="text-[11px] font-bold text-[#071B3A] truncate">{config.siteName} · {previewType.toUpperCase()}</p>
-                <p className="text-[10px] text-[#5A6B82] truncate">{fullShareUrl}</p>
+              <div className="p-2.5 space-y-0.5 bg-[#0B0B12]">
+                <p className="text-[11px] font-bold text-white truncate">{config.siteName} · {previewType.toUpperCase()}</p>
+                <p className="text-[10px] text-zinc-400 truncate">{fullShareUrl}</p>
               </div>
             </div>
             <div className="flex items-center justify-between gap-2 px-1">
-              <p className="text-[11px] text-[#2F4F2F] truncate font-medium">{sharePath}</p>
+              <p className="text-[11px] text-emerald-200 truncate font-medium">{sharePath}</p>
               <button
                 type="button"
                 onClick={() => void handleCopyUrl()}
-                className="text-[11px] font-bold text-[#075E54] inline-flex items-center gap-1 shrink-0"
+                className="text-[11px] font-bold text-[#C8F900] inline-flex items-center gap-1 shrink-0"
               >
                 {copiedPreviewUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedPreviewUrl ? 'Copied' : 'Copy Link'}
@@ -559,7 +559,7 @@ export const AdminSharingSection: React.FC<{
             </div>
           </div>
 
-          <p className="text-[11px] text-[#5A6B82] leading-relaxed">
+          <p className="text-[11px] text-zinc-400 leading-relaxed">
             External apps like WhatsApp store preview images on their own servers. After changing artwork or branding,
             share the refreshed link or check it in Facebook Sharing Debugger — external caches cannot always be
             forcibly cleared instantly.
@@ -569,8 +569,8 @@ export const AdminSharingSection: React.FC<{
 
       {/* Metadata Crawler Diagnostics */}
       <div className="ios-card p-6 space-y-4">
-        <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-2">
-          <Search className="w-4 h-4 text-[#236BCE]" /> WhatsApp / Crawler Metadata Diagnostics
+        <h4 className="font-bold text-sm text-white flex items-center gap-2">
+          <Search className="w-4 h-4 text-[#C8F900]" /> WhatsApp / Crawler Metadata Diagnostics
         </h4>
         <div className="flex flex-col sm:flex-row gap-2">
           <input
@@ -578,13 +578,13 @@ export const AdminSharingSection: React.FC<{
             value={diagnoseInput}
             onChange={(e) => setDiagnoseInput(e.target.value)}
             placeholder="/song/your-song-slug or https://..."
-            className="flex-1 rounded-xl border border-[#DCE6F2] px-3 py-2.5 text-xs focus:border-[#236BCE] focus:outline-none"
+            className="flex-1 rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-[#C8F900] focus:outline-none"
           />
           <button
             type="button"
             disabled={diagnosing}
             onClick={() => void handleRunDiagnose()}
-            className="px-5 py-2.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            className="px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             {diagnosing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
             Test as WhatsApp Crawler
@@ -596,15 +596,15 @@ export const AdminSharingSection: React.FC<{
             <div
               className={`rounded-xl p-3.5 border text-xs flex flex-wrap items-center justify-between gap-2 ${
                 diagnoseResult.ok
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
               }`}
             >
               <span className="font-bold inline-flex items-center gap-1.5">
                 {diagnoseResult.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 ) : (
-                  <AlertCircle className="w-4 h-4 text-amber-600" />
+                  <AlertCircle className="w-4 h-4 text-amber-400" />
                 )}
                 HTTP {diagnoseResult.httpStatus} · {diagnoseResult.latencyMs}ms ·{' '}
                 {diagnoseResult.ok ? 'Crawler Metadata Healthy' : `${diagnoseResult.issues.length} issue(s) found`}
@@ -619,7 +619,7 @@ export const AdminSharingSection: React.FC<{
             </div>
 
             {diagnoseResult.issues.length > 0 && (
-              <ul className="space-y-1 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 list-disc list-inside">
+              <ul className="space-y-1 text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl p-3 list-disc list-inside">
                 {diagnoseResult.issues.map((iss, idx) => (
                   <li key={idx}>{iss}</li>
                 ))}
@@ -628,9 +628,9 @@ export const AdminSharingSection: React.FC<{
 
             <div className="grid sm:grid-cols-2 gap-2 text-[11px]">
               {Object.entries(diagnoseResult.tags).map(([k, v]) => (
-                <div key={k} className="rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] p-2.5 min-w-0">
-                  <p className="font-bold text-[#071B3A] font-mono">{k}</p>
-                  <p className="text-[#5A6B82] truncate mt-0.5">{v || '(missing)'}</p>
+                <div key={k} className="rounded-xl bg-[#151520] border border-white/10 p-2.5 min-w-0">
+                  <p className="font-bold text-white font-mono">{k}</p>
+                  <p className="text-zinc-400 truncate mt-0.5">{v || '(missing)'}</p>
                 </div>
               ))}
             </div>
@@ -642,8 +642,8 @@ export const AdminSharingSection: React.FC<{
       <div className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h4 className="font-bold text-sm text-[#071B3A]">Sharing Artwork Audit</h4>
-            <p className="text-xs text-[#5A6B82]">
+            <h4 className="font-bold text-sm text-white">Sharing Artwork Audit</h4>
+            <p className="text-xs text-zinc-400">
               Detect missing or SVG-only artwork across songs, videos, podcasts, nominees, and feed posts.
             </p>
           </div>
@@ -652,7 +652,7 @@ export const AdminSharingSection: React.FC<{
               type="button"
               disabled={auditing}
               onClick={() => void handleRunAudit()}
-              className="px-4 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
               {auditing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
               Scan Artwork
@@ -661,7 +661,7 @@ export const AdminSharingSection: React.FC<{
               type="button"
               disabled={rebuildingThumbs}
               onClick={() => void handleRebuildThumbnails()}
-              className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#236BCE] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {rebuildingThumbs ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -676,35 +676,35 @@ export const AdminSharingSection: React.FC<{
         {auditResult?.summary && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-              <div className="rounded-xl bg-[#F5F7FA] p-3">
-                <p className="text-lg font-extrabold text-[#071B3A] tabular-nums">{auditResult.summary.total ?? 0}</p>
-                <p className="text-[11px] font-semibold text-[#5A6B82]">Total Items</p>
+              <div className="rounded-xl bg-[#151520] border border-white/10 p-3">
+                <p className="text-lg font-extrabold text-white tabular-nums">{auditResult.summary.total ?? 0}</p>
+                <p className="text-[11px] font-semibold text-zinc-400">Total Items</p>
               </div>
-              <div className="rounded-xl bg-emerald-50 p-3">
-                <p className="text-lg font-extrabold text-emerald-700 tabular-nums">{auditResult.summary.healthy ?? 0}</p>
-                <p className="text-[11px] font-semibold text-emerald-700">Healthy</p>
+              <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/35 p-3">
+                <p className="text-lg font-extrabold text-emerald-300 tabular-nums">{auditResult.summary.healthy ?? 0}</p>
+                <p className="text-[11px] font-semibold text-emerald-300">Healthy</p>
               </div>
-              <div className="rounded-xl bg-amber-50 p-3">
-                <p className="text-lg font-extrabold text-amber-700 tabular-nums">{auditResult.summary.svgOnly ?? 0}</p>
-                <p className="text-[11px] font-semibold text-amber-700">SVG Only</p>
+              <div className="rounded-xl bg-amber-500/15 border border-amber-400/35 p-3">
+                <p className="text-lg font-extrabold text-amber-300 tabular-nums">{auditResult.summary.svgOnly ?? 0}</p>
+                <p className="text-[11px] font-semibold text-amber-300">SVG Only</p>
               </div>
-              <div className="rounded-xl bg-rose-50 p-3">
-                <p className="text-lg font-extrabold text-rose-700 tabular-nums">{auditResult.summary.missing ?? 0}</p>
-                <p className="text-[11px] font-semibold text-rose-700">Missing</p>
+              <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3">
+                <p className="text-lg font-extrabold text-rose-300 tabular-nums">{auditResult.summary.missing ?? 0}</p>
+                <p className="text-[11px] font-semibold text-rose-300">Missing</p>
               </div>
             </div>
 
             {auditResult.issues.length > 0 && (
-              <div className="divide-y divide-[#E2E9F3] rounded-xl border border-[#E2E9F3] max-h-64 overflow-y-auto">
+              <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#0B0B12] max-h-64 overflow-y-auto">
                 {auditResult.issues.map((item) => (
                   <div key={`${item.type}-${item.id}`} className="px-3.5 py-2 flex items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">{item.title || item.id}</p>
-                      <p className="text-[11px] text-[#5A6B82] uppercase">{item.type} · {item.id}</p>
+                      <p className="font-bold text-white truncate">{item.title || item.id}</p>
+                      <p className="text-[11px] text-zinc-400 uppercase">{item.type} · {item.id}</p>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase shrink-0 ${
-                        item.status === 'missing' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                        item.status === 'missing' ? 'bg-rose-500/15 text-rose-300 border border-rose-400/35' : 'bg-amber-500/15 text-amber-300 border border-amber-400/35'
                       }`}
                     >
                       {item.status}

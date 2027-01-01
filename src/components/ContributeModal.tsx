@@ -227,19 +227,19 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071B3A]/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-[#DCE6F2]">
-        <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] p-6 text-white relative">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[#11111A] rounded-3xl shadow-2xl border border-white/15 text-white">
+        <div className="zed-discover-gradient p-6 text-white relative">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close contribute dialog"
-            className="absolute top-4 right-4 text-white/75 hover:text-white p-1"
+            className="absolute top-4 right-4 text-white/80 hover:text-white p-1"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-300 mb-1.5">
-            <Heart className="w-4 h-4 fill-rose-300" /> Support Zedvevo
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#C8F900] mb-1.5">
+            <Heart className="w-4 h-4 fill-[#C8F900]" /> Support Zedvevo
           </div>
           <h3 className="font-display text-2xl font-extrabold">Contribute in Real Time</h3>
           <p className="text-xs text-white/85 mt-1">
@@ -247,7 +247,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             {summary && summary.totalCount > 0 ? (
-              <p className="text-[11px] font-bold text-emerald-200 tabular-nums">
+              <p className="text-[11px] font-bold text-[#C8F900] tabular-nums">
                 {summary.totalCount} supporters · K{summary.totalZmw.toLocaleString()} ZMW raised
               </p>
             ) : (
@@ -265,9 +265,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                   // Ignore clipboard errors
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-bold text-white transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-full bg-black/35 hover:bg-black/55 border border-white/20 px-3 py-1 text-[11px] font-bold text-white transition-colors"
             >
-              {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Share2 className="w-3.5 h-3.5" />}
+              {linkCopied ? <Check className="w-3.5 h-3.5 text-[#C8F900]" /> : <Share2 className="w-3.5 h-3.5" />}
               {linkCopied ? 'Link Copied' : 'Share /contribute'}
             </button>
           </div>
@@ -277,26 +277,26 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
           {phase === 'select' && (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                <label className="block text-xs font-bold text-zinc-200 mb-1">
                   Country &amp; Currency
                 </label>
-                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                  <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2">
+                  <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                   <select
                     value={selectedCountry.code}
                     onChange={(e) => handleCountryChange(e.target.value)}
-                    className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
+                    className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none"
                   >
-                    <optgroup label="African Countries">
+                    <optgroup label="African Countries" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
-                        <option key={c.code} value={c.code}>
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="International">
+                    <optgroup label="International" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
-                        <option key={c.code} value={c.code}>
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
@@ -306,7 +306,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                   Custom Amount ({selectedCountry.currency})
                 </label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
@@ -318,10 +318,10 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                         key={zmw}
                         type="button"
                         onClick={() => setAmountInput(String(localVal))}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                        className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-colors ${
                           active
-                            ? 'bg-[#071B3A] text-white border-[#071B3A]'
-                            : 'bg-[#F5F7FA] text-[#071B3A] border-[#DCE6F2] hover:border-[#236BCE]'
+                            ? 'zed-btn-icon'
+                            : 'bg-[#151520] text-zinc-300 border-white/10 hover:border-[#A855F7]/60'
                         }`}
                       >
                         {selectedCountry.symbol}
@@ -330,8 +330,8 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
-                  <span className="text-sm font-extrabold text-[#236BCE]">{selectedCountry.symbol}</span>
+                <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5">
+                  <span className="text-sm font-extrabold text-[#C8F900]">{selectedCountry.symbol}</span>
                   <input
                     type="number"
                     step="any"
@@ -340,19 +340,19 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     value={amountInput}
                     onChange={(e) => setAmountInput(e.target.value)}
                     placeholder="Enter amount"
-                    className="w-full bg-transparent text-base font-extrabold text-[#071B3A] focus:outline-none tabular-nums"
+                    className="w-full bg-transparent text-base font-extrabold text-white focus:outline-none tabular-nums"
                   />
-                  <span className="text-xs font-bold text-[#5A6B82]">{selectedCountry.currency}</span>
+                  <span className="text-xs font-bold text-zinc-400">{selectedCountry.currency}</span>
                 </div>
                 {!isZm && validLocal > 0 && (
-                  <p className="mt-1 text-[11px] text-[#5A6B82] tabular-nums">
+                  <p className="mt-1 text-[11px] text-zinc-400 tabular-nums">
                     Approx. K{approxZmw.toLocaleString()} ZMW equivalent
                   </p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                   Payment Method
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -361,22 +361,22 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     onClick={() => setPayMethod('mobile_money')}
                     className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       payMethod === 'mobile_money'
-                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                        : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                    <Smartphone className="w-4 h-4 text-[#C8F900]" /> Mobile Money
                   </button>
                   <button
                     type="button"
                     onClick={() => setPayMethod('card')}
                     className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       payMethod === 'card'
-                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                        : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                    <CreditCard className="w-4 h-4 text-[#D946EF]" /> Visa / Mastercard
                   </button>
                 </div>
               </div>
@@ -391,8 +391,8 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                         onClick={() => setNetwork(m.name)}
                         className={`px-2 py-2 rounded-xl border text-[11px] font-bold transition-colors ${
                           network === m.name
-                            ? 'bg-[#071B3A] text-white border-[#071B3A]'
-                            : 'bg-[#F5F7FA] text-[#5A6B82] border-[#DCE6F2]'
+                            ? 'zed-btn-icon'
+                            : 'bg-[#151520] text-zinc-400 border-white/10 hover:text-white'
                         }`}
                       >
                         {m.name.split(' ')[0]}
@@ -405,14 +405,14 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
                     placeholder={`Mobile Money number (e.g. ${selectedCountry.dialCode}971234567)`}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </>
               )}
 
               {payMethod === 'card' && (
-                <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
-                  <p className="text-[11px] font-extrabold text-[#071B3A]">
+                <div className="space-y-2.5 bg-[#151520] border border-white/10 rounded-2xl p-3.5">
+                  <p className="text-[11px] font-extrabold text-white">
                     Cardholder &amp; Billing Details
                   </p>
                   <input
@@ -421,7 +421,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     value={supporterName}
                     onChange={(e) => setSupporterName(e.target.value)}
                     placeholder="Cardholder full name"
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="email"
@@ -429,7 +429,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     value={cardEmail}
                     onChange={(e) => setCardEmail(e.target.value)}
                     placeholder="Billing email address"
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -438,18 +438,18 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                       value={cardPhone}
                       onChange={(e) => setCardPhone(e.target.value)}
                       placeholder={`Phone (${selectedCountry.dialCode})`}
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <input
                       type="text"
                       value={cardCity}
                       onChange={(e) => setCardCity(e.target.value)}
                       placeholder="Billing city"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
-                  <p className="text-[10px] text-[#5A6B82] leading-snug">
-                    For your security, <strong>card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
+                  <p className="text-[10px] text-zinc-400 leading-snug">
+                    For your security, <strong className="text-zinc-200">card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
                   </p>
                 </div>
               )}
@@ -461,7 +461,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     value={supporterName}
                     onChange={(e) => setSupporterName(e.target.value)}
                     placeholder="Your name (optional)"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#142238] focus:outline-none"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 )}
                 <input
@@ -470,21 +470,21 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Short message of support (optional)"
                   maxLength={200}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#142238] focus:outline-none"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
               {errorMsg && (
-                <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                <p className="text-xs font-semibold text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2">
                   {errorMsg}
                 </p>
               )}
 
               <button
                 type="submit"
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-3.5 rounded-2xl text-sm flex items-center justify-center gap-2 transition-colors"
+                className="w-full zed-btn-icon font-extrabold py-3.5 rounded-full text-sm flex items-center justify-center gap-2 transition-colors"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                <ShieldCheck className="w-4 h-4 text-[#FACC15]" />
                 Contribute {validLocal > 0 ? formatLocalAmount(validLocal, selectedCountry) : ''}
               </button>
             </form>
@@ -492,8 +492,8 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
 
           {phase === 'initiating' && (
             <div className="py-8 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
-              <p className="font-bold text-sm text-[#071B3A]">
+              <RefreshCw className="w-8 h-8 text-[#C8F900] animate-spin mx-auto" />
+              <p className="font-bold text-sm text-white">
                 {payMethod === 'mobile_money'
                   ? 'Sending Mobile Money Prompt...'
                   : 'Opening Secure Visa / Mastercard Checkout...'}
@@ -503,44 +503,44 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
 
           {phase === 'awaiting' && (
             <div className="py-4 text-center space-y-3">
-              <div className="w-12 h-12 rounded-full bg-[#EDF3FC] flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-full bg-[#C8F900]/15 border border-[#C8F900]/30 flex items-center justify-center mx-auto">
                 {checkoutUrl ? (
-                  <CreditCard className="w-6 h-6 text-[#236BCE] animate-pulse" />
+                  <CreditCard className="w-6 h-6 text-[#C8F900] animate-pulse" />
                 ) : (
-                  <Smartphone className="w-6 h-6 text-[#236BCE] animate-pulse" />
+                  <Smartphone className="w-6 h-6 text-[#C8F900] animate-pulse" />
                 )}
               </div>
-              <h4 className="font-bold text-base text-[#071B3A]">
+              <h4 className="font-bold text-base text-white">
                 {checkoutUrl ? 'Complete Card Payment' : 'Approve on Your Phone'}
               </h4>
-              <p className="text-xs text-[#5A6B82]">{instructions}</p>
+              <p className="text-xs text-zinc-400">{instructions}</p>
               {checkoutUrl && (
                 <a
                   href={checkoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-3 px-3 rounded-2xl text-xs"
+                  className="inline-flex items-center justify-center gap-2 w-full zed-btn-gold font-extrabold py-3 px-3 rounded-full text-xs"
                 >
                   <CreditCard className="w-3.5 h-3.5 shrink-0" />
                   <span>Enter Card Number, Expiry &amp; CVV</span>
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               )}
-              <p className="text-[11px] font-bold text-[#236BCE] tabular-nums">
+              <p className="text-[11px] font-bold text-[#FACC15] tabular-nums">
                 Waiting for confirmation... ({elapsedSec}s)
               </p>
               <div className="flex gap-2 justify-center pt-1">
                 <button
                   type="button"
                   onClick={() => void checkStatus(paymentRef)}
-                  className="px-4 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                  className="px-4 py-2 rounded-full zed-btn-icon text-xs font-extrabold"
                 >
                   Check Now
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold"
+                  className="px-4 py-2 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-xs font-bold"
                 >
                   Close
                 </button>
@@ -550,17 +550,17 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
 
           {phase === 'paid' && (
             <div className="py-6 text-center space-y-3">
-              <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-              <h4 className="font-display font-extrabold text-lg text-[#071B3A]">
+              <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
+              <h4 className="font-display font-extrabold text-lg text-white">
                 Thank You for Contributing!
               </h4>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Your contribution of {formatLocalAmount(validLocal, selectedCountry)} was confirmed in real time.
               </p>
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-2xl text-sm"
+                className="w-full zed-btn-icon font-extrabold py-3 rounded-full text-sm"
               >
                 Done
               </button>
@@ -569,9 +569,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
 
           {phase === 'failed' && (
             <div className="py-5 text-center space-y-3">
-              <XCircle className="w-11 h-11 text-rose-600 mx-auto" />
-              <h4 className="font-bold text-base text-[#071B3A]">Contribution Not Completed</h4>
-              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              <XCircle className="w-11 h-11 text-rose-400 mx-auto" />
+              <h4 className="font-bold text-base text-white">Contribution Not Completed</h4>
+              <p className="text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2">
                 {errorMsg || 'The payment could not be completed.'}
               </p>
               <div className="flex gap-2 justify-center pt-1">
@@ -581,14 +581,14 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                     setErrorMsg('');
                     setPhase('select');
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold"
+                  className="px-4 py-2.5 rounded-full zed-btn-gold text-xs font-extrabold"
                 >
                   Try Again
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold"
+                  className="px-4 py-2.5 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-xs font-bold"
                 >
                   Close
                 </button>

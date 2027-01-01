@@ -35,6 +35,7 @@ import {
   formatLikesMetric,
   formatViewsMetric,
 } from '../../utils/formatMetrics';
+import { formatReleasedAgo } from '../../utils/relativeTime';
 
 interface FeedViewProps {
   onSelectArtist?: (uid: string) => void;
@@ -136,6 +137,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
     videos,
     openVideoInPlayer,
     playTrack,
+    setPlayerMode,
     currentTrack,
     isPlaying,
     currentTime,
@@ -552,10 +554,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6 pb-36">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
-          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2">
-            <MessageSquare className="w-7 h-7 text-[#236BCE]" /> Zedvevo Community Feed
+          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-white flex items-center gap-2">
+            <MessageSquare className="w-7 h-7 text-[#C8F900]" /> Zedvevo Community Feed
           </h2>
-          <p className="text-sm text-[#5A6B82] mt-1">
+          <p className="text-sm text-zinc-400 mt-1">
             Share music reels, photos, and videos, follow creators, and browse connected Facebook Page updates in one feed.
           </p>
         </div>
@@ -563,27 +565,27 @@ export const FeedView: React.FC<FeedViewProps> = ({
           type="button"
           onClick={() => void loadFacebookFeed({ pageId: selectedFbPageId })}
           disabled={fbLoading}
-          className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 min-h-[38px]"
+          className="self-start sm:self-auto px-3.5 py-2 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 min-h-[38px]"
         >
-          <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${fbLoading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${fbLoading ? 'animate-spin' : ''}`} />
           Refresh Feed
         </button>
       </div>
 
       {toastMsg && (
-        <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
+        <div className="bg-[#C8F900]/15 border border-[#C8F900]/35 text-white rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
           <span>{toastMsg}</span>
-          <button type="button" onClick={() => setToastMsg('')} className="text-[#236BCE] font-bold">
+          <button type="button" onClick={() => setToastMsg('')} className="text-[#C8F900] font-bold">
             Dismiss
           </button>
         </div>
       )}
 
       {highlightedPostId && (
-        <div className="bg-[#071B3A] text-white rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
+        <div className="bg-[#181826] border border-[#D946EF]/40 text-white rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
           <span>Viewing shared post link</span>
           {onClearHighlight && (
-            <button type="button" onClick={onClearHighlight} className="text-[#8FB8FF] hover:text-white font-bold">
+            <button type="button" onClick={onClearHighlight} className="text-[#C8F900] hover:text-white font-bold">
               Clear
             </button>
           )}
@@ -593,7 +595,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       {/* Create Post Box */}
       <div className="ios-card p-5">
         {adminSettings.allowFeedPosts === false && !isAdmin ? (
-          <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+          <p className="text-xs font-semibold text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-xl px-4 py-3">
             New community posts are temporarily paused.
           </p>
         ) : firebaseUser && currentProfile ? (
@@ -608,7 +610,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   className="w-10 h-10 rounded-full object-cover shrink-0"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#C8F900] text-[#05050A] font-extrabold flex items-center justify-center shrink-0">
                   {currentProfile.displayName.charAt(0).toUpperCase()}
                 </div>
               )}
@@ -616,14 +618,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 value={newContent}
                 onChange={(e) => setNewContent(e.target.value)}
                 placeholder={`Share a song, photo, or update, ${currentProfile.displayName}...`}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE] resize-none h-24"
+                className="w-full bg-[#151520] border border-white/15 rounded-2xl p-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#C8F900] resize-none h-24"
               />
             </div>
 
             {mediaPreview && (
-              <div className="relative rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]/5">
+              <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-[#0B0B12]">
                 {mediaCategory === 'video' ? (
-                  <video src={mediaPreview} controls className="w-full max-h-64 object-contain bg-[#071B3A]" />
+                  <video src={mediaPreview} controls className="w-full max-h-64 object-contain bg-black" />
                 ) : (
                   <img src={mediaPreview} alt="Device attachment" className="w-full max-h-64 object-cover" />
                 )}
@@ -632,7 +634,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   type="button"
                   onClick={clearMedia}
                   aria-label="Remove media"
-                  className="absolute top-2 right-2 w-8 h-8 rounded-full bg-[#071B3A]/85 text-white flex items-center justify-center"
+                  className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/80 text-white flex items-center justify-center border border-white/15"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -641,24 +643,24 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
             {(uploadStatus === 'uploading' || uploadStatus === 'processing') && (
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-bold text-[#071B3A]">
+                <div className="flex items-center justify-between text-[11px] font-bold text-white">
                   <span>{uploadStatus === 'uploading' ? 'Uploading media...' : 'Publishing post...'}</span>
-                  <span className="tabular-nums">{uploadProgress}%</span>
+                  <span className="tabular-nums text-[#C8F900]">{uploadProgress}%</span>
                 </div>
-                <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
-                  <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${uploadProgress}%` }} />
+                <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#C8F900] h-full transition-all" style={{ width: `${uploadProgress}%` }} />
                 </div>
               </div>
             )}
 
             {errorMsg && (
-              <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-800">
+              <div className="flex items-center justify-between gap-2 bg-amber-500/15 border border-amber-400/30 rounded-xl px-3 py-2 text-xs text-amber-200">
                 <span className="font-semibold">{errorMsg}</span>
                 {uploadStatus === 'failed' && (
                   <button
                     type="button"
                     onClick={() => void publishFeed()}
-                    className="inline-flex items-center gap-1 font-bold text-[#071B3A] underline shrink-0"
+                    className="inline-flex items-center gap-1 font-bold text-[#C8F900] underline shrink-0"
                   >
                     <RefreshCw className="w-3 h-3" /> Retry
                   </button>
@@ -666,10 +668,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6F2]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="cursor-pointer bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#071B3A] text-xs font-semibold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 border border-[#DCE6F2] min-h-[40px]">
-                  <ImageIcon className="w-3.5 h-3.5 text-[#236BCE]" /> Photo / Video
+                <label className="cursor-pointer bg-[#151520] hover:bg-[#1E1E2E] text-white text-xs font-semibold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 border border-white/15 min-h-[40px]">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#C8F900]" /> Photo / Video
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
@@ -685,11 +687,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       setSelectedTrackId(e.target.value);
                       if (e.target.value) clearMedia();
                     }}
-                    className="bg-[#F5F7FA] text-xs font-semibold text-[#071B3A] rounded-xl px-3 py-2 border border-[#DCE6F2] focus:outline-none min-h-[40px] max-w-[200px]"
+                    className="bg-[#151520] text-xs font-semibold text-white rounded-xl px-3 py-2 border border-white/15 focus:outline-none min-h-[40px] max-w-[200px]"
                   >
-                    <option value="">Attach Song</option>
+                    <option value="" className="bg-[#151520] text-white">Attach Song</option>
                     {tracks.map((t) => (
-                      <option key={t.id} value={t.id}>
+                      <option key={t.id} value={t.id} className="bg-[#151520] text-white">
                         {t.title} — {t.artistName}
                       </option>
                     ))}
@@ -700,19 +702,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
               <button
                 type="submit"
                 disabled={submitting || (!newContent.trim() && !mediaFile && !selectedTrackId)}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-1.5 transition-colors min-h-[40px]"
+                className="zed-btn-icon disabled:opacity-50 font-extrabold px-5 py-2.5 rounded-full text-xs flex items-center gap-1.5 transition-colors min-h-[40px]"
               >
-                <Send className="w-3.5 h-3.5" /> {submitting ? 'Publishing...' : 'Post'}
+                <Send className="w-3.5 h-3.5 text-[#FDE047]" /> {submitting ? 'Publishing...' : 'Post'}
               </button>
             </div>
           </form>
         ) : (
           <div className="flex items-center justify-between gap-4">
-            <p className="text-xs md:text-sm text-[#5A6B82]">Sign in or create an account to share posts, photos, and videos from your device.</p>
+            <p className="text-xs md:text-sm text-zinc-400">Sign in or create an account to share posts, photos, and videos from your device.</p>
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2.5 rounded-xl shrink-0"
+              className="zed-btn-icon font-extrabold text-xs px-4 py-2.5 rounded-full shrink-0"
             >
               Sign In
             </button>
@@ -736,10 +738,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
             key={tab.id}
             type="button"
             onClick={() => setFeedFilter(tab.id)}
-            className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors min-h-[40px] ${
+            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors min-h-[40px] ${
               feedFilter === tab.id
-                ? 'bg-[#071B3A] text-white'
-                : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                ? 'zed-btn-icon text-white'
+                : 'bg-[#151520] text-zinc-300 hover:text-white border border-white/10'
             }`}
           >
             {tab.label}
@@ -755,8 +757,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
             onClick={() => setSelectedFbPageId('all')}
             className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1.5 border ${
               selectedFbPageId === 'all'
-                ? 'bg-[#236BCE] text-white border-[#236BCE]'
-                : 'bg-[#EDF3FC] text-[#071B3A] border-[#236BCE]/20 hover:bg-[#DCEAFE]'
+                ? 'zed-btn-icon text-white'
+                : 'bg-[#151520] text-zinc-300 border-white/10 hover:text-white'
             }`}
           >
             <Globe className="w-3 h-3" /> All Pages ({fbPages.length})
@@ -771,8 +773,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
               }}
               className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1.5 border ${
                 selectedFbPageId === pg.id
-                  ? 'bg-[#236BCE] text-white border-[#236BCE]'
-                  : 'bg-white text-[#071B3A] border-[#DCE6F2] hover:bg-[#EDF3FC]'
+                  ? 'bg-[#C8F900] text-[#05050A] border-[#C8F900]'
+                  : 'bg-[#151520] text-zinc-300 border-white/10 hover:text-white'
               }`}
             >
               {pg.pictureUrl && (
@@ -785,12 +787,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
       )}
 
       {fbError && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
+        <div className="bg-amber-500/15 border border-amber-400/30 text-amber-200 rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
           <span>{fbError}</span>
           <button
             type="button"
             onClick={() => void loadFacebookFeed({ pageId: selectedFbPageId })}
-            className="text-[#071B3A] font-bold underline shrink-0"
+            className="text-[#C8F900] font-bold underline shrink-0"
           >
             Retry
           </button>
@@ -812,7 +814,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   ? `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(safePageUrl)}&tabs=timeline&width=500&height=640&small_header=true&adapt_container_width=true&hide_cover=false&show_facepile=false`
                   : '';
                 return (
-                  <div key={pg.id} className="ios-card p-4 card-3d border border-[#236BCE]/15 space-y-3">
+                  <div key={pg.id} className="ios-card p-4 card-3d border border-white/10 space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         {pg.pictureUrl ? (
@@ -821,17 +823,17 @@ export const FeedView: React.FC<FeedViewProps> = ({
                             alt={pg.displayName}
                             fallbackType="avatar"
                             fallbackLabel={pg.displayName}
-                            className="w-11 h-11 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                            className="w-11 h-11 rounded-full object-cover shrink-0 border border-white/15"
                           />
                         ) : (
-                          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white font-bold flex items-center justify-center shrink-0 text-sm">
+                          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#9333EA] to-[#D946EF] text-white font-bold flex items-center justify-center shrink-0 text-sm">
                             {pg.displayName.charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#071B3A] truncate">{pg.displayName}</p>
-                          <p className="text-[11px] text-[#5A6B82] flex items-center gap-1 flex-wrap">
-                            <Globe className="w-3 h-3 text-[#236BCE] shrink-0" />
+                          <p className="text-sm font-bold text-white truncate">{pg.displayName}</p>
+                          <p className="text-[11px] text-zinc-400 flex items-center gap-1 flex-wrap">
+                            <Globe className="w-3 h-3 text-[#C8F900] shrink-0" />
                             <span>Connected Page</span>
                             {typeof pg.followersCount === 'number' && pg.followersCount > 0 && (
                               <span>· {formatCompactMetric(pg.followersCount)} followers</span>
@@ -842,7 +844,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     </div>
 
                     {showFbEmbeds && embedSrc ? (
-                      <div className="rounded-2xl overflow-hidden border border-[#DCE6F2] bg-white w-full flex justify-center">
+                      <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#151520] w-full flex justify-center">
                         <iframe
                           title={`${pg.displayName} Page Updates`}
                           src={embedSrc}
@@ -856,7 +858,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         />
                       </div>
                     ) : (
-                      <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#5A6B82]">
+                      <div className="bg-[#151520] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-zinc-400">
                         {pg.about || 'No posts yet. Check back soon for the latest updates.'}
                       </div>
                     )}
@@ -870,7 +872,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       {combinedFeedItems.length === 0 ? (
         fbPages.length > 0 && (feedFilter === 'facebook' || feedFilter === 'all') ? null : (
           <div className="ios-card p-8 text-center space-y-3">
-            <p className="text-sm font-bold text-[#071B3A]">
+            <p className="text-sm font-bold text-white">
               {feedFilter === 'saved'
                 ? 'No saved posts yet'
                 : feedFilter === 'following'
@@ -881,7 +883,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       : 'No connected Facebook Page posts yet'
                     : 'No community posts yet'}
             </p>
-            <p className="text-xs text-[#5A6B82]">
+            <p className="text-xs text-zinc-400">
               {feedFilter === 'saved'
                 ? 'Tap Bookmark on any post to keep it in your Saved tab.'
                 : feedFilter === 'facebook'
@@ -931,7 +933,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
               const isActive = currentTrack?.id === tr.id;
               const pct = isActive && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
               return (
-                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-[#236BCE]/15">
+                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-white/10">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -942,46 +944,62 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         src={tr.coverUrl}
                         alt={tr.artistName}
                         fallbackType="music"
-                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/15"
                       />
                       <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate">{tr.artistName}</p>
-                        <p className="text-[11px] text-[#5A6B82] flex items-center gap-1">
-                          <Music className="w-3 h-3 text-[#236BCE]" /> New Music Release
-                          {tr.releaseDate ? ` · ${tr.releaseDate}` : ''}
+                        <p className="font-bold text-sm text-white hover:text-[#C8F900] truncate">{tr.artistName}</p>
+                        <p className="text-[11px] text-zinc-400 flex items-center gap-1">
+                          <Music className="w-3 h-3 text-[#FACC15]" /> New Music Release
+                          {formatReleasedAgo(tr.createdAt, tr.releaseDate)
+                            ? ` · ${formatReleasedAgo(tr.createdAt, tr.releaseDate)}`
+                            : ''}
                         </p>
                       </div>
                     </button>
                   </div>
 
-                  <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
+                  <div className="bg-gradient-to-br from-[#181826] via-[#1B1330] to-[#11111A] border border-white/10 text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => (isActive ? togglePlay() : playTrack(tr, tracks))}
-                        className="relative w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#041126]"
+                        onClick={() => {
+                          if (isActive) {
+                            if (!isPlaying) togglePlay();
+                            setPlayerMode('expanded');
+                          } else {
+                            playTrack(tr, tracks);
+                          }
+                        }}
+                        className="relative w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#05050A]"
                       >
                         <SmartImage src={tr.coverUrl} alt={tr.title} fallbackType="music" className="w-full h-full object-cover" />
-                        <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                        <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
                           {isActive && isPlaying ? (
-                            <Pause className="w-5 h-5 text-white fill-current" />
+                            <Pause className="w-5 h-5 text-[#C8F900] fill-current" />
                           ) : (
-                            <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+                            <Play className="w-5 h-5 text-[#C8F900] fill-current ml-0.5" />
                           )}
                         </span>
                       </button>
                       <div className="flex-1 min-w-0">
                         <button
                           type="button"
-                          onClick={() => (isActive ? togglePlay() : playTrack(tr, tracks))}
-                          className="font-bold text-sm text-white hover:text-[#8FB8FF] truncate block w-full text-left"
+                          onClick={() => {
+                            if (isActive) {
+                              if (!isPlaying) togglePlay();
+                              setPlayerMode('expanded');
+                            } else {
+                              playTrack(tr, tracks);
+                            }
+                          }}
+                          className="font-bold text-sm text-white hover:text-[#C8F900] truncate block w-full text-left"
                         >
                           {tr.title}
                         </button>
-                        <p className="text-xs text-blue-200 truncate">
+                        <p className="text-xs text-zinc-300 truncate">
                           {tr.artistName}{tr.featuring ? ` ft. ${tr.featuring}` : ''} · {tr.genre}
                         </p>
-                        <p className="text-[11px] text-blue-200/75 tabular-nums mt-0.5">
+                        <p className="text-[11px] text-zinc-400 tabular-nums mt-0.5">
                           {formatViewsMetric(tr.plays)} · {formatLikesMetric(tr.likes)}
                         </p>
                       </div>
@@ -1005,15 +1023,15 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           }
                         }}
                         aria-label="Share song"
-                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+                        className="min-w-[38px] min-h-[38px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
                     </div>
                     {isActive && (
                       <div className="space-y-1">
-                        <div className="w-full h-1.5 bg-white/20 rounded-full overflow-hidden">
-                          <div className="h-full bg-[#236BCE]" style={{ width: `${pct}%` }} />
+                        <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
+                          <div className="h-full bg-[#C8F900]" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                     )}
@@ -1025,7 +1043,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
             if (entry.kind === 'video_release') {
               const vid = entry.video;
               return (
-                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-[#236BCE]/15">
+                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-white/10">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -1036,12 +1054,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         src={vid.thumbnailUrl}
                         alt={vid.artistName}
                         fallbackType="video"
-                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/15"
                       />
                       <div className="min-w-0">
-                        <p className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate">{vid.artistName}</p>
-                        <p className="text-[11px] text-[#5A6B82] flex items-center gap-1">
-                          <Video className="w-3 h-3 text-[#236BCE]" /> New Video Release
+                        <p className="font-bold text-sm text-white hover:text-[#C8F900] truncate">{vid.artistName}</p>
+                        <p className="text-[11px] text-zinc-400 flex items-center gap-1">
+                          <Video className="w-3 h-3 text-[#D946EF]" /> New Video Release
                         </p>
                       </div>
                     </button>
@@ -1049,7 +1067,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openVideoInPlayer({ kind: 'zedvevo', id: vid.id })}
-                    className="block w-full text-left group rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]"
+                    className="block w-full text-left group rounded-2xl overflow-hidden border border-white/10 bg-[#151520]"
                   >
                     <div className="relative aspect-video w-full overflow-hidden">
                       <SmartImage
@@ -1059,15 +1077,15 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
                       />
                       <ZedvevoWatermark position="top-left" size="sm" />
-                      <span className="absolute inset-0 bg-[#071B3A]/35 flex items-center justify-center">
-                        <span className="w-14 h-14 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                      <span className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                        <span className="w-14 h-14 rounded-full bg-[#C8F900] text-[#05050A] flex items-center justify-center shadow-lg">
                           <Play className="w-6 h-6 fill-current ml-0.5" />
                         </span>
                       </span>
                     </div>
-                    <div className="p-3.5 bg-white">
-                      <p className="font-bold text-sm text-[#071B3A] line-clamp-2">{vid.title}</p>
-                      <p className="text-[11px] text-[#5A6B82] mt-0.5 tabular-nums">
+                    <div className="p-3.5 bg-[#151520]">
+                      <p className="font-bold text-sm text-white line-clamp-2">{vid.title}</p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
                         {formatViewsMetric(vid.views)} · {formatLikesMetric(vid.likes)}
                       </p>
                     </div>
@@ -1101,7 +1119,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 id={`feed-post-${post.id}`}
                 key={post.id}
                 className={`ios-card p-5 card-3d space-y-3.5 transition-all ${
-                  highlightedPostId === post.id ? 'ring-2 ring-[#236BCE]' : ''
+                  highlightedPostId === post.id ? 'ring-2 ring-[#C8F900]' : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -1116,22 +1134,22 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         alt={post.userName}
                         fallbackType="avatar"
                         fallbackLabel={post.userName}
-                        className="w-10 h-10 rounded-full object-cover shrink-0"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/15"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-[#C8F900] text-[#05050A] font-extrabold flex items-center justify-center shrink-0">
                         {post.userName.charAt(0).toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] flex items-center gap-1 truncate">
+                      <h4 className="font-bold text-sm text-white hover:text-[#C8F900] flex items-center gap-1 truncate">
                         <span className="truncate">{post.userName}</span>
                         {(['artist', 'creator', 'label', 'influencer'].includes(post.userRole)) && (
                           <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />
                         )}
                       </h4>
                       {post.isSponsored && (
-                        <p className="text-[11px] text-[#5A6B82]">Sponsored</p>
+                        <p className="text-[11px] text-zinc-400">Sponsored</p>
                       )}
                     </div>
                   </button>
@@ -1141,10 +1159,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void toggleFollowArtist(post.userId)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors min-h-[36px] ${
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors min-h-[36px] ${
                           isFollowingAuthor
-                            ? 'bg-[#EDF3FC] text-[#071B3A] hover:bg-[#DCEAFE]'
-                            : 'bg-[#071B3A] text-white hover:bg-[#102D52]'
+                            ? 'bg-[#181826] text-white border border-white/15 hover:bg-[#232336]'
+                            : 'bg-[#C8F900] text-[#05050A] hover:bg-[#D4FF26]'
                         }`}
                       >
                         {isFollowingAuthor ? (
@@ -1168,7 +1186,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       }
                       aria-label="Report post"
                       title="Report post"
-                      className="min-w-[36px] min-h-[36px] rounded-xl text-[#5A6B82] hover:text-amber-700 hover:bg-[#F5F7FA] flex items-center justify-center"
+                      className="min-w-[36px] min-h-[36px] rounded-xl text-zinc-400 hover:text-amber-300 hover:bg-white/10 flex items-center justify-center"
                     >
                       <Flag className="w-3.5 h-3.5" />
                     </button>
@@ -1176,18 +1194,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 </div>
 
                 {post.content && (
-                  <p className="text-sm text-[#142238] leading-relaxed whitespace-pre-line">{post.content}</p>
+                  <p className="text-sm text-zinc-200 leading-relaxed whitespace-pre-line">{post.content}</p>
                 )}
 
                 {post.mediaUrl && post.mediaType === 'image' && (
-                  <div className="relative rounded-2xl overflow-hidden bg-[#F5F7FA]">
+                  <div className="relative rounded-2xl overflow-hidden bg-[#151520]">
                     <SmartImage src={post.mediaUrl} alt="Post attachment" fallbackType="banner" className="w-full max-h-96 object-cover" />
                     <ZedvevoWatermark position="top-right" size="sm" />
                   </div>
                 )}
 
                 {post.mediaUrl && post.mediaType === 'video' && (
-                  <div className="relative rounded-2xl overflow-hidden bg-[#071B3A]">
+                  <div className="relative rounded-2xl overflow-hidden bg-black">
                     <video src={post.mediaUrl} controls playsInline className="w-full max-h-96 object-contain" />
                     <ZedvevoWatermark position="top-left" size="sm" />
                   </div>
@@ -1195,18 +1213,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
                 {/* Inline Feed Music Player (synced with global MusicPlayer) */}
                 {attachedTrack && (
-                  <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
+                  <div className="bg-gradient-to-br from-[#181826] via-[#1B1330] to-[#11111A] border border-white/10 text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
                         onClick={() => {
                           if (isTrackActive) {
-                            togglePlay();
+                            if (!isPlaying) togglePlay();
+                            setPlayerMode('expanded');
                           } else {
                             playTrack(attachedTrack, tracks);
                           }
                         }}
-                        className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#041126]"
+                        className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#05050A]"
                       >
                         <SmartImage
                           src={attachedTrack.coverUrl}
@@ -1215,11 +1234,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           className="w-full h-full object-cover"
                         />
                         <ZedvevoWatermark position="bottom-left" size="xs" />
-                        <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                        <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
                           {isTrackActive && isPlaying ? (
-                            <Pause className="w-5 h-5 text-white fill-current" />
+                            <Pause className="w-5 h-5 text-[#C8F900] fill-current" />
                           ) : (
-                            <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+                            <Play className="w-5 h-5 text-[#C8F900] fill-current ml-0.5" />
                           )}
                         </span>
                       </button>
@@ -1228,21 +1247,25 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (isTrackActive) togglePlay();
-                            else playTrack(attachedTrack, tracks);
+                            if (isTrackActive) {
+                              if (!isPlaying) togglePlay();
+                              setPlayerMode('expanded');
+                            } else {
+                              playTrack(attachedTrack, tracks);
+                            }
                           }}
-                          className="font-bold text-sm text-white hover:text-[#8FB8FF] truncate block w-full text-left"
+                          className="font-bold text-sm text-white hover:text-[#C8F900] truncate block w-full text-left"
                         >
                           {attachedTrack.title}
                         </button>
                         <button
                           type="button"
                           onClick={() => onSelectArtist && onSelectArtist(attachedTrack.artistId)}
-                          className="text-xs text-blue-200 hover:underline truncate block text-left"
+                          className="text-xs text-zinc-300 hover:underline truncate block text-left"
                         >
                           {attachedTrack.artistName} · {attachedTrack.genre}
                         </button>
-                        <p className="text-[11px] text-blue-200/75 tabular-nums mt-0.5">
+                        <p className="text-[11px] text-zinc-400 tabular-nums mt-0.5">
                           {formatViewsMetric(attachedTrack.plays)} · {formatLikesMetric(attachedTrack.likes)}
                         </p>
                       </div>
@@ -1267,7 +1290,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           }
                         }}
                         aria-label="Share song"
-                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+                        className="min-w-[38px] min-h-[38px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -1288,11 +1311,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                             const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                             seekTo(pct * duration);
                           }}
-                          className="w-full h-2 bg-white/20 rounded-full overflow-hidden cursor-pointer"
+                          className="w-full h-2 bg-white/15 rounded-full overflow-hidden cursor-pointer"
                         >
-                          <div className="h-full bg-[#236BCE]" style={{ width: `${trackProgressPct}%` }} />
+                          <div className="h-full bg-[#C8F900]" style={{ width: `${trackProgressPct}%` }} />
                         </div>
-                        <div className="flex justify-between text-[10px] text-blue-200/80 tabular-nums">
+                        <div className="flex justify-between text-[10px] text-zinc-400 tabular-nums">
                           <span>{formatClock(currentTime)}</span>
                           <span>{formatClock(duration) || attachedTrack.duration}</span>
                         </div>
@@ -1302,22 +1325,22 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 )}
 
                 {/* Engagement Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6F2] text-xs font-semibold text-[#5A6B82]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs font-semibold text-zinc-400">
                   <div className="flex items-center gap-4 sm:gap-6">
                     <button
                       type="button"
                       onClick={() => void likePost(post.id)}
                       className={`min-h-[36px] flex items-center gap-1.5 transition-colors ${
-                        liked ? 'text-[#236BCE] font-bold' : 'hover:text-[#236BCE]'
+                        liked ? 'text-[#C8F900] font-bold' : 'hover:text-white'
                       }`}
                     >
-                      <Heart className={`w-4 h-4 text-[#236BCE] ${liked ? 'fill-current' : ''}`} />
+                      <Heart className={`w-4 h-4 ${liked ? 'text-[#C8F900] fill-current' : 'text-zinc-400'}`} />
                       <span className="tabular-nums">{formatCompactMetric(post.likes)}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void toggleComments(post.id)}
-                      className="min-h-[36px] flex items-center gap-1.5 hover:text-[#071B3A] transition-colors"
+                      className="min-h-[36px] flex items-center gap-1.5 hover:text-white transition-colors"
                     >
                       <MessageSquare className="w-4 h-4" />
                       <span className="tabular-nums">{post.commentsCount}</span>
@@ -1342,7 +1365,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           // ignore cancel
                         }
                       }}
-                      className="min-h-[36px] flex items-center gap-1.5 hover:text-[#236BCE] transition-colors"
+                      className="min-h-[36px] flex items-center gap-1.5 hover:text-[#C8F900] transition-colors"
                     >
                       <Share2 className="w-4 h-4" />
                       <span className="tabular-nums">{post.reposts || 0}</span>
@@ -1354,7 +1377,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     type="button"
                     onClick={() => void toggleSavePost(post.id)}
                     className={`min-h-[36px] flex items-center gap-1 px-2.5 rounded-xl transition-colors ${
-                      saved ? 'text-[#236BCE] bg-[#EDF3FC] font-bold' : 'hover:text-[#071B3A]'
+                      saved ? 'text-[#C8F900] bg-[#C8F900]/15 font-bold' : 'hover:text-white'
                     }`}
                   >
                     <Bookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
@@ -1364,23 +1387,23 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
                 {/* Comments & Nested Replies */}
                 {openCommentsPostId === post.id && (
-                  <div className="pt-3 border-t border-[#DCE6F2] space-y-3">
+                  <div className="pt-3 border-t border-white/10 space-y-3">
                     {replyingTo && replyingTo.postId === post.id && (
-                      <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+                      <div className="flex items-center justify-between bg-[#151520] border border-white/10 text-zinc-200 text-xs px-3 py-1.5 rounded-xl">
                         <span>
                           Replying to <strong>@{replyingTo.userName}</strong>
                         </span>
                         <button
                           type="button"
                           onClick={() => setReplyingTo(null)}
-                          className="text-[#236BCE] font-bold"
+                          className="text-[#C8F900] font-bold"
                         >
                           Cancel
                         </button>
                       </div>
                     )}
                     {adminSettings.allowComments === false && !isAdmin ? (
-                      <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                      <p className="text-xs font-semibold text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-xl px-3 py-2">
                         Comments are temporarily paused.
                       </p>
                     ) : (
@@ -1400,31 +1423,31 @@ export const FeedView: React.FC<FeedViewProps> = ({
                               ? `Reply to @${replyingTo.userName}...`
                               : 'Write a comment...'
                           }
-                          className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
+                          className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#C8F900] min-h-[40px]"
                         />
                         <button
                           type="button"
                           onClick={() => void handleAddComment(post.id)}
-                          className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
+                          className="zed-btn-gold text-xs font-extrabold px-4 py-2 rounded-xl min-h-[40px]"
                         >
                           {replyingTo && replyingTo.postId === post.id ? 'Send Reply' : 'Comment'}
                         </button>
                       </div>
                     )}
                     {comments.length === 0 ? (
-                      <p className="text-xs text-[#5A6B82]">No comments yet. Start the conversation.</p>
+                      <p className="text-xs text-zinc-400">No comments yet. Start the conversation.</p>
                     ) : (
                       <div className="space-y-2.5">
                         {topComments.map((c) => {
                           const replies = repliesByParent.get(c.id) || [];
                           return (
                             <div key={c.id} className="space-y-1.5">
-                              <div className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                              <div className="bg-[#151520] border border-white/5 rounded-xl px-3 py-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
                                     onClick={() => onSelectArtist && onSelectArtist(c.userId)}
-                                    className="text-xs font-bold text-[#071B3A] hover:text-[#236BCE]"
+                                    className="text-xs font-bold text-white hover:text-[#C8F900]"
                                   >
                                     {c.userName}
                                   </button>
@@ -1438,24 +1461,24 @@ export const FeedView: React.FC<FeedViewProps> = ({
                                         userId: c.userId,
                                       })
                                     }
-                                    className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                    className="text-[11px] font-bold text-[#C8F900] hover:underline"
                                   >
                                     Reply
                                   </button>
                                 </div>
-                                <p className="text-xs text-[#142238] mt-0.5">{c.content}</p>
+                                <p className="text-xs text-zinc-300 mt-0.5">{c.content}</p>
                               </div>
 
                               {replies.length > 0 && (
-                                <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                                <div className="pl-5 space-y-1.5 border-l-2 border-white/15 ml-2">
                                   {replies.map((r) => (
-                                    <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                                    <div key={r.id} className="bg-[#151520] border border-white/5 rounded-xl px-3 py-2">
                                       <div className="flex items-center justify-between gap-2">
-                                        <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
-                                          <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                                        <p className="text-xs font-bold text-white flex items-center gap-1">
+                                          <CornerDownRight className="w-3 h-3 text-[#C8F900]" />
                                           {r.userName}
                                           {r.replyToUserName && (
-                                            <span className="text-[11px] font-normal text-[#5A6B82]">
+                                            <span className="text-[11px] font-normal text-zinc-400">
                                               to @{r.replyToUserName}
                                             </span>
                                           )}
@@ -1470,12 +1493,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
                                               userId: r.userId,
                                             })
                                           }
-                                          className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                          className="text-[11px] font-bold text-[#C8F900] hover:underline"
                                         >
                                           Reply
                                         </button>
                                       </div>
-                                      <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                                      <p className="text-xs text-zinc-300 mt-0.5">{r.content}</p>
                                     </div>
                                   ))}
                                 </div>
@@ -1498,7 +1521,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 type="button"
                 disabled={fbLoadingMore}
                 onClick={() => void loadFacebookFeed({ append: true, pageId: selectedFbPageId })}
-                className="px-6 py-3 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-2 shadow-md min-h-[44px]"
+                className="px-6 py-3 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold inline-flex items-center gap-2 shadow-md min-h-[44px]"
               >
                 {fbLoadingMore ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
                 {fbLoadingMore ? 'Loading older Facebook posts...' : 'Load More Facebook Posts'}
@@ -1510,48 +1533,48 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       {/* Report Post Modal */}
       {reportTarget && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleSubmitReport} className="ios-sheet max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
-                <Flag className="w-4 h-4 text-amber-600" /> Report Post
+              <h3 className="font-bold text-base text-white flex items-center gap-2">
+                <Flag className="w-4 h-4 text-amber-400" /> Report Post
               </h3>
               <button
                 type="button"
                 onClick={() => setReportTarget(null)}
-                className="text-xs font-bold text-[#5A6B82]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
-            <p className="text-xs text-[#5A6B82] line-clamp-2">{reportTarget.title}</p>
+            <p className="text-xs text-zinc-400 line-clamp-2">{reportTarget.title}</p>
             <div>
-              <label className="text-xs font-bold text-[#071B3A] block mb-1">Reason</label>
+              <label className="text-xs font-bold text-zinc-200 block mb-1">Reason</label>
               <select
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="Inappropriate or harmful content">Inappropriate or harmful content</option>
-                <option value="Copyright infringement">Copyright infringement</option>
-                <option value="Spam or misleading link">Spam or misleading link</option>
-                <option value="Harassment or hate speech">Harassment or hate speech</option>
+                <option value="Inappropriate or harmful content" className="bg-[#151520] text-white">Inappropriate or harmful content</option>
+                <option value="Copyright infringement" className="bg-[#151520] text-white">Copyright infringement</option>
+                <option value="Spam or misleading link" className="bg-[#151520] text-white">Spam or misleading link</option>
+                <option value="Harassment or hate speech" className="bg-[#151520] text-white">Harassment or hate speech</option>
               </select>
             </div>
             <div>
-              <label className="text-xs font-bold text-[#071B3A] block mb-1">Additional details (optional)</label>
+              <label className="text-xs font-bold text-zinc-200 block mb-1">Additional details (optional)</label>
               <textarea
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
                 rows={3}
                 placeholder="Describe the issue..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
               />
             </div>
             <button
               type="submit"
               disabled={reportSubmitting}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+              className="w-full zed-btn-gold font-extrabold py-2.5 rounded-full text-xs"
             >
               {reportSubmitting ? 'Submitting...' : 'Submit Report'}
             </button>

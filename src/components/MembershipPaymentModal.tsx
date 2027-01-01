@@ -190,37 +190,37 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071B3A]/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-[#DCE6F2]">
-        <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] p-6 text-white relative">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[#11111A] rounded-3xl shadow-2xl border border-white/15 text-white">
+        <div className="zed-discover-gradient p-6 text-white relative">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close membership checkout"
-            className="absolute top-4 right-4 text-white/75 hover:text-white p-1"
+            className="absolute top-4 right-4 text-white/80 hover:text-white p-1"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300 mb-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#C8F900] mb-2">
             <Crown className="w-4 h-4" /> 1-Year Artist Membership
           </div>
           <h3 className="font-display text-2xl font-extrabold">
             K{feeZmw} <span className="text-sm font-semibold text-white/80">/ 1 Year</span>
           </h3>
           {!isZm && (
-            <p className="text-[11px] font-semibold text-sky-200 mt-0.5 tabular-nums">
+            <p className="text-[11px] font-semibold text-[#C8F900] mt-0.5 tabular-nums">
               {formatZmwWithLocal(feeZmw, selectedCountry)}
             </p>
           )}
           <div className="mt-3 grid grid-cols-1 gap-1.5 text-xs text-white/90">
             <span className="inline-flex items-center gap-2">
-              <Upload className="w-3.5 h-3.5 text-emerald-300 shrink-0" /> Free song &amp; video uploads for 1 year
+              <Upload className="w-3.5 h-3.5 text-[#C8F900] shrink-0" /> Free song &amp; video uploads for 1 year
             </span>
             <span className="inline-flex items-center gap-2">
               <Megaphone className="w-3.5 h-3.5 text-amber-300 shrink-0" /> Free promotion across Zedvevo
             </span>
             <span className="inline-flex items-center gap-2">
-              <ImageIcon className="w-3.5 h-3.5 text-sky-300 shrink-0" /> 3 Free artworks for your projects
+              <ImageIcon className="w-3.5 h-3.5 text-fuchsia-200 shrink-0" /> 3 Free artworks for your projects
             </span>
           </div>
         </div>
@@ -229,29 +229,29 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
           {phase === 'select' && (
             <form onSubmit={handlePay} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                <label className="block text-xs font-bold text-zinc-200 mb-1">
                   Country &amp; Currency
                 </label>
-                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                  <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2">
+                  <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                   <select
                     value={selectedCountry.code}
                     onChange={(e) => {
                       const info = findCountryInfo(e.target.value);
                       setCountryCode(info.code);
                     }}
-                    className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
+                    className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none"
                   >
-                    <optgroup label="African Countries">
+                    <optgroup label="African Countries" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
-                        <option key={c.code} value={c.code}>
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="International">
+                    <optgroup label="International" className="bg-[#151520] text-white">
                       {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
-                        <option key={c.code} value={c.code}>
+                        <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                           {c.name} ({c.currency})
                         </option>
                       ))}
@@ -261,7 +261,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                   Payment Method
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -270,22 +270,22 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                     onClick={() => setPayMethod('mobile_money')}
                     className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       payMethod === 'mobile_money'
-                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                        : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                    <Smartphone className="w-4 h-4 text-[#C8F900]" /> Mobile Money
                   </button>
                   <button
                     type="button"
                     onClick={() => setPayMethod('card')}
                     className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       payMethod === 'card'
-                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                        : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                    <CreditCard className="w-4 h-4 text-[#D946EF]" /> Visa / Mastercard
                   </button>
                 </div>
               </div>
@@ -300,19 +300,19 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                         onClick={() => setNetwork(m.name)}
                         className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-bold transition-colors ${
                           network === m.name
-                            ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                            ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                            : 'bg-[#151520] border-white/10 text-zinc-400 hover:text-white'
                         }`}
                       >
                         <span className="flex items-center gap-2">
-                          <Smartphone className="w-4 h-4 text-[#236BCE]" /> {m.name}
+                          <Smartphone className="w-4 h-4 text-[#C8F900]" /> {m.name}
                         </span>
                         <span className="text-[11px] font-semibold opacity-75">{m.hint}</span>
                       </button>
                     ))}
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">
                       Mobile Money Number
                     </label>
                     <input
@@ -321,15 +321,15 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
                       placeholder={`e.g. ${selectedCountry.dialCode}971234567 or +260971234567`}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </>
               )}
 
               {payMethod === 'card' && (
-                <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
-                  <p className="text-[11px] font-extrabold text-[#071B3A]">
+                <div className="space-y-2.5 bg-[#151520] border border-white/10 rounded-2xl p-3.5">
+                  <p className="text-[11px] font-extrabold text-white">
                     Cardholder &amp; Billing Details
                   </p>
                   <input
@@ -338,7 +338,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                     value={cardHolderName}
                     onChange={(e) => setCardHolderName(e.target.value)}
                     placeholder="Cardholder full name"
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="email"
@@ -346,7 +346,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                     value={cardEmail}
                     onChange={(e) => setCardEmail(e.target.value)}
                     placeholder="Billing email address"
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -355,33 +355,33 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                       value={cardPhone}
                       onChange={(e) => setCardPhone(e.target.value)}
                       placeholder={`Phone (${selectedCountry.dialCode})`}
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <input
                       type="text"
                       value={cardCity}
                       onChange={(e) => setCardCity(e.target.value)}
                       placeholder="Billing city"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
-                  <p className="text-[10px] text-[#5A6B82] leading-snug">
-                    For your security, <strong>card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
+                  <p className="text-[10px] text-zinc-400 leading-snug">
+                    For your security, <strong className="text-zinc-200">card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
                   </p>
                 </div>
               )}
 
               {errorMsg && (
-                <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                <p className="text-xs font-semibold text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2">
                   {errorMsg}
                 </p>
               )}
 
               <button
                 type="submit"
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-3.5 rounded-2xl text-sm flex items-center justify-center gap-2 transition-colors"
+                className="w-full zed-btn-gold font-extrabold py-3.5 rounded-full text-sm flex items-center justify-center gap-2 transition-colors"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                <ShieldCheck className="w-4 h-4 text-[#05050A]" />
                 {payMethod === 'mobile_money'
                   ? `Pay K${feeZmw} via Mobile Money`
                   : `Pay K${feeZmw} via Visa / Mastercard`}
@@ -391,56 +391,56 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
 
           {phase === 'initiating' && (
             <div className="py-8 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
-              <p className="font-bold text-sm text-[#071B3A]">
+              <RefreshCw className="w-8 h-8 text-[#C8F900] animate-spin mx-auto" />
+              <p className="font-bold text-sm text-white">
                 {payMethod === 'mobile_money'
                   ? 'Sending Mobile Money Prompt...'
                   : 'Opening Secure Visa / Mastercard Checkout...'}
               </p>
-              <p className="text-xs text-[#5A6B82]">Please keep this window open.</p>
+              <p className="text-xs text-zinc-400">Please keep this window open.</p>
             </div>
           )}
 
           {phase === 'awaiting' && (
             <div className="py-4 text-center space-y-3">
-              <div className="w-12 h-12 rounded-full bg-[#EDF3FC] flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-full bg-[#C8F900]/15 border border-[#C8F900]/30 flex items-center justify-center mx-auto">
                 {checkoutUrl ? (
-                  <CreditCard className="w-6 h-6 text-[#236BCE] animate-pulse" />
+                  <CreditCard className="w-6 h-6 text-[#C8F900] animate-pulse" />
                 ) : (
-                  <Smartphone className="w-6 h-6 text-[#236BCE] animate-pulse" />
+                  <Smartphone className="w-6 h-6 text-[#C8F900] animate-pulse" />
                 )}
               </div>
-              <h4 className="font-bold text-base text-[#071B3A]">
+              <h4 className="font-bold text-base text-white">
                 {checkoutUrl ? 'Complete Card Checkout' : 'Approve on Your Phone'}
               </h4>
-              <p className="text-xs text-[#5A6B82]">{instructions}</p>
+              <p className="text-xs text-zinc-400">{instructions}</p>
               {checkoutUrl && (
                 <a
                   href={checkoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-3 px-3 rounded-2xl text-xs"
+                  className="inline-flex items-center justify-center gap-2 w-full zed-btn-gold font-extrabold py-3 px-3 rounded-full text-xs"
                 >
                   <CreditCard className="w-3.5 h-3.5 shrink-0" />
                   <span>Enter Card Number, Expiry &amp; CVV</span>
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               )}
-              <p className="text-[11px] font-bold text-[#236BCE] tabular-nums">
+              <p className="text-[11px] font-bold text-[#C8F900] tabular-nums">
                 Auto-detecting payment... ({elapsedSec}s)
               </p>
               <div className="flex gap-2 justify-center pt-2">
                 <button
                   type="button"
                   onClick={() => void checkStatus(paymentRef)}
-                  className="px-4 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold hover:bg-[#DCEAFE]"
+                  className="px-4 py-2 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold hover:bg-[#D4FF26]"
                 >
                   Check Now
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold"
+                  className="px-4 py-2 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-xs font-bold"
                 >
                   Cancel
                 </button>
@@ -450,17 +450,17 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
 
           {phase === 'paid' && (
             <div className="py-6 text-center space-y-3">
-              <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-              <h4 className="font-display font-extrabold text-lg text-[#071B3A]">
+              <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
+              <h4 className="font-display font-extrabold text-lg text-white">
                 1-Year Membership Activated!
               </h4>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 You can now upload songs &amp; videos free for 1 year, enjoy free promotion, and claim 3 free artworks for your projects.
               </p>
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-2xl text-sm"
+                className="w-full zed-btn-gold font-extrabold py-3 rounded-full text-sm"
               >
                 Start Uploading Free
               </button>
@@ -469,9 +469,9 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
 
           {phase === 'failed' && (
             <div className="py-5 text-center space-y-3">
-              <XCircle className="w-11 h-11 text-rose-600 mx-auto" />
-              <h4 className="font-bold text-base text-[#071B3A]">Payment Cancelled / Failed</h4>
-              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              <XCircle className="w-11 h-11 text-rose-400 mx-auto" />
+              <h4 className="font-bold text-base text-white">Payment Cancelled / Failed</h4>
+              <p className="text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3 py-2">
                 {errorMsg || 'Your payment was not completed.'}
               </p>
               <div className="flex gap-2 justify-center pt-1">
@@ -481,14 +481,14 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                     setErrorMsg('');
                     setPhase('select');
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold"
+                  className="px-4 py-2.5 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold"
                 >
                   Try Again
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold"
+                  className="px-4 py-2.5 rounded-full bg-[#151520] border border-white/15 text-zinc-300 text-xs font-bold"
                 >
                   Close
                 </button>

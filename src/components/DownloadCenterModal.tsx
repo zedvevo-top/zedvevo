@@ -691,24 +691,24 @@ export const DownloadCenterModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#020A17]/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={closeDownloadCenter}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#071B3A] text-white border border-[#236BCE]/45 shadow-[0_28px_72px_rgba(0,0,0,0.75)] pb-safe"
+        className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#11111A] text-white border border-white/15 shadow-[0_28px_72px_rgba(0,0,0,0.85)] pb-safe"
       >
         {/* Header */}
-        <div className="sticky top-0 z-10 bg-[#071B3A]/95 backdrop-blur-xl px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="sticky top-0 z-10 bg-[#11111A]/95 backdrop-blur-xl px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#236BCE] flex items-center justify-center shrink-0">
-              <Download className="w-4 h-4 text-white" />
+            <div className="w-9 h-9 rounded-xl bg-[#C8F900] flex items-center justify-center shrink-0">
+              <Download className="w-4 h-4 text-[#05050A]" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-display text-sm sm:text-base font-extrabold truncate">
+              <h3 className="font-display text-sm sm:text-base font-extrabold truncate text-white">
                 Zedvevo Download Center
               </h3>
-              <p className="text-[11px] text-blue-200/75 truncate">
+              <p className="text-[11px] text-zinc-400 truncate">
                 Real-time conversion &amp; direct device download
               </p>
             </div>
@@ -717,7 +717,7 @@ export const DownloadCenterModal: React.FC = () => {
             type="button"
             onClick={closeDownloadCenter}
             aria-label="Close download center"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+            className="min-h-[40px] min-w-[40px] rounded-full bg-[#151520] hover:bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-zinc-300"
           >
             <X className="w-4 h-4" />
           </button>
@@ -725,8 +725,8 @@ export const DownloadCenterModal: React.FC = () => {
 
         <div className="p-5 space-y-4">
           {/* Media Card */}
-          <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/[0.06] border border-white/10">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[#041126] shrink-0">
+          <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-[#151520] border border-white/10">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[#0B0B12] shrink-0">
               <SmartImage
                 src={downloadCenterTarget.thumbnailUrl || downloadCenterTarget.coverUrl}
                 youtubeId={downloadCenterTarget.youtubeId}
@@ -739,9 +739,9 @@ export const DownloadCenterModal: React.FC = () => {
               <p className="font-bold text-sm text-white line-clamp-2 leading-snug">
                 {downloadCenterTarget.title}
               </p>
-              <p className="text-xs text-blue-200/85 truncate">{downloadCenterTarget.artistName}</p>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-200/70 tabular-nums">
-                <span className="uppercase font-bold text-[#6BA8FF]">
+              <p className="text-xs text-zinc-400 truncate">{downloadCenterTarget.artistName}</p>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400 tabular-nums">
+                <span className="uppercase font-bold text-[#C8F900]">
                   {downloadCenterTarget.mediaType === 'video' ? 'Video' : 'Audio'}
                 </span>
                 {(probe?.durationFormatted || downloadCenterTarget.duration) && (
@@ -756,19 +756,19 @@ export const DownloadCenterModal: React.FC = () => {
           </div>
 
           {probing && (
-            <div className="p-6 rounded-2xl bg-white/[0.05] border border-white/10 flex flex-col items-center gap-2 text-xs text-blue-100">
-              <Loader2 className="w-6 h-6 animate-spin text-[#4B92FF]" />
+            <div className="p-6 rounded-2xl bg-[#151520] border border-white/10 flex flex-col items-center gap-2 text-xs text-zinc-300">
+              <Loader2 className="w-6 h-6 animate-spin text-[#C8F900]" />
               <span>Checking source file quality &amp; permissions...</span>
             </div>
           )}
 
           {!probing && (!probe || !probe.authorized || probe.qualities.length === 0) && (
-            <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/15 space-y-3">
+            <div className="p-4 rounded-2xl bg-[#151520] border border-white/10 space-y-3">
               <div className="flex items-start gap-2.5">
                 {probe?.missingFile ? (
                   <AlertCircle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                 ) : (
-                  <Lock className="w-5 h-5 text-[#60A5FA] shrink-0 mt-0.5" />
+                  <Lock className="w-5 h-5 text-[#C8F900] shrink-0 mt-0.5" />
                 )}
                 <div className="space-y-1">
                   <p className="text-xs font-bold text-white">
@@ -778,7 +778,7 @@ export const DownloadCenterModal: React.FC = () => {
                         ? 'No Download Formats Available'
                         : 'Download Not Authorized'}
                   </p>
-                  <p className="text-xs text-blue-100/80 leading-relaxed">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
                     {probe?.error ||
                       (probe?.authorized && probe.qualities.length === 0
                         ? 'No download formats are currently enabled for this file.'
@@ -799,7 +799,7 @@ export const DownloadCenterModal: React.FC = () => {
                     type="button"
                     disabled={repairingAudio}
                     onClick={() => repairInputRef.current?.click()}
-                    className="w-full min-h-[44px] rounded-xl bg-[#236BCE] hover:bg-[#3B82F6] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                    className="w-full min-h-[44px] rounded-full zed-btn-gold disabled:opacity-60 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors"
                   >
                     {repairingAudio ? (
                       <>
@@ -838,7 +838,7 @@ export const DownloadCenterModal: React.FC = () => {
                     shareUrl,
                   });
                 }}
-                className="w-full min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center justify-center gap-2"
               >
                 <Share2 className="w-4 h-4" /> Share Instead
               </button>
@@ -854,7 +854,7 @@ export const DownloadCenterModal: React.FC = () => {
               )}
               {/* Format Selector */}
               <div className="space-y-2">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-blue-200/80">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                   1. Choose Format
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -875,8 +875,8 @@ export const DownloadCenterModal: React.FC = () => {
                         }}
                         className={`min-h-[46px] px-3 rounded-2xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                           active
-                            ? 'bg-[#236BCE] border-[#6BA8FF] text-white shadow-[0_0_18px_rgba(35,107,206,0.45)]'
-                            : 'bg-white/[0.06] border-white/10 text-blue-100 hover:bg-white/[0.12]'
+                            ? 'zed-btn-icon'
+                            : 'bg-[#151520] border-white/10 text-zinc-300 hover:bg-white/10'
                         }`}
                       >
                         <Icon className="w-4 h-4 shrink-0" />
@@ -889,7 +889,7 @@ export const DownloadCenterModal: React.FC = () => {
 
               {/* Quality Selector */}
               <div className="space-y-2">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-blue-200/80">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                   2. Select Available Quality
                 </label>
                 <div className="space-y-1.5">
@@ -903,19 +903,19 @@ export const DownloadCenterModal: React.FC = () => {
                         onClick={() => setSelectedQualityId(q.id)}
                         className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-left transition-all ${
                           active
-                            ? 'bg-[#236BCE]/25 border-[#6BA8FF] text-white'
-                            : 'bg-white/[0.04] border-white/10 text-blue-100 hover:bg-white/[0.09]'
+                            ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                            : 'bg-[#151520] border-white/10 text-zinc-300 hover:bg-white/10'
                         }`}
                       >
                         <div className="min-w-0">
                           <span className="text-xs font-bold block truncate">{q.label}</span>
                           {q.recommended && (
-                            <span className="text-[10px] font-semibold text-[#6BA8FF]">
+                            <span className="text-[10px] font-semibold text-[#C8F900]">
                               Recommended for mobile &amp; desktop
                             </span>
                           )}
                         </div>
-                        <span className="text-[11px] font-mono text-blue-200/85 tabular-nums shrink-0">
+                        <span className="text-[11px] font-mono text-zinc-400 tabular-nums shrink-0">
                           {q.estimatedBytes ? `~${formatBytes(q.estimatedBytes)}` : 'Source'}
                         </span>
                       </button>
@@ -926,19 +926,19 @@ export const DownloadCenterModal: React.FC = () => {
 
               {/* Conversion & Download Progress */}
               {job && (job.status === 'queued' || job.status === 'processing' || savingToDevice) && (
-                <div className="p-4 rounded-2xl bg-[#041126] border border-[#236BCE]/45 space-y-2.5">
+                <div className="p-4 rounded-2xl bg-[#151520] border border-[#D946EF]/35 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-white flex items-center gap-2 truncate">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA] shrink-0" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F900] shrink-0" />
                       {savingToDevice ? 'Downloading to device...' : job.stage}
                     </span>
-                    <span className="font-mono font-bold text-[#6BA8FF] tabular-nums shrink-0">
+                    <span className="font-mono font-bold text-[#C8F900] tabular-nums shrink-0">
                       {savingToDevice ? `${downloadPct}%` : `${job.progress}%`}
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-white/15 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#236BCE] to-[#60A5FA] transition-all duration-200"
+                      className="h-full rounded-full bg-gradient-to-r from-[#D946EF] to-[#C8F900] transition-all duration-200"
                       style={{ width: `${Math.max(4, savingToDevice ? downloadPct : job.progress)}%` }}
                     />
                   </div>
@@ -956,7 +956,7 @@ export const DownloadCenterModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleRetry()}
-                      className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold inline-flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" /> Retry Conversion
                     </button>
@@ -975,7 +975,7 @@ export const DownloadCenterModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleIosShareOrSave()}
-                      className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-600 text-[#041126] font-extrabold text-xs inline-flex items-center justify-center gap-2"
+                      className="w-full min-h-[42px] rounded-full zed-btn-gold font-extrabold text-xs inline-flex items-center justify-center gap-2"
                     >
                       {ios ? <Smartphone className="w-4 h-4" /> : <HardDrive className="w-4 h-4" />}
                       {ios ? 'Save to Files / Share Sheet' : 'Save File Again'}
@@ -990,7 +990,7 @@ export const DownloadCenterModal: React.FC = () => {
                 data-zedvevo-download-cta="true"
                 disabled={isBusy || !activeQuality}
                 onClick={() => void handleStartDownload()}
-                className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5EC2] hover:to-[#2563EB] disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(35,107,206,0.75)] transition-all active:scale-[0.98]"
+                className="w-full min-h-[48px] rounded-full zed-btn-icon disabled:opacity-50 font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
               >
                 {isBusy ? (
                   <>
@@ -1014,7 +1014,7 @@ export const DownloadCenterModal: React.FC = () => {
                 )}
               </button>
 
-              <p className="text-[11px] text-blue-200/70 text-center leading-relaxed">
+              <p className="text-[11px] text-zinc-400 text-center leading-relaxed">
                 Direct browser download for Android Chrome, iOS Safari (Files app), and desktop. No redirects.
               </p>
             </>

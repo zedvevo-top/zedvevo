@@ -60,17 +60,17 @@ export const PushNotificationPrompt: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-[#071B3A] text-white rounded-2xl shadow-2xl border border-white/15 p-4 flex flex-col gap-3">
+    <div className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-[#11111A] text-white rounded-2xl shadow-2xl border border-white/15 p-4 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#236BCE] flex items-center justify-center shrink-0">
-            <Bell className="w-5 h-5 text-white" />
+          <div className="w-10 h-10 rounded-xl bg-[#C8F900] flex items-center justify-center shrink-0">
+            <Bell className="w-5 h-5 text-[#05050A]" />
           </div>
           <div className="min-w-0">
-            <p className="font-display font-extrabold text-sm leading-tight">
+            <p className="font-display font-extrabold text-sm leading-tight text-white">
               Get Zedvevo Alerts
             </p>
-            <p className="text-xs text-white/75 mt-1 leading-relaxed">
+            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
               Receive real-time device notifications for new songs, videos &amp; award nominees—even when you are outside the app.
             </p>
           </div>
@@ -79,16 +79,16 @@ export const PushNotificationPrompt: React.FC = () => {
           type="button"
           onClick={handleDismiss}
           aria-label="Dismiss notification prompt"
-          className="text-white/60 hover:text-white p-1 shrink-0"
+          className="text-zinc-400 hover:text-white p-1 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {feedback && (
-        <div className="rounded-xl bg-white/10 px-3 py-2 text-[11px] font-semibold text-white/95 flex items-center gap-2">
+        <div className="rounded-xl bg-[#151520] border border-white/10 px-3 py-2 text-[11px] font-semibold text-white flex items-center gap-2">
           {feedback.startsWith('Alerts enabled') ? (
-            <Bell className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <Bell className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
           ) : (
             <BellOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           )}
@@ -100,7 +100,7 @@ export const PushNotificationPrompt: React.FC = () => {
         <button
           type="button"
           onClick={handleDismiss}
-          className="px-3 py-2 rounded-xl text-xs font-bold text-white/75 hover:text-white"
+          className="px-3 py-2 rounded-full text-xs font-bold text-zinc-400 hover:text-white"
         >
           Not Now
         </button>
@@ -108,7 +108,7 @@ export const PushNotificationPrompt: React.FC = () => {
           type="button"
           disabled={busy}
           onClick={() => void handleEnable()}
-          className="px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white text-xs font-extrabold transition-colors"
+          className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold transition-colors"
         >
           {busy ? 'Enabling...' : 'Enable Notifications'}
         </button>

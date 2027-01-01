@@ -303,17 +303,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
     : filterChips.filter((c) => c.id === 'all' || c.id === filter || c.count > 0);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#F5F7FA]/95 backdrop-blur-xl p-4 md:p-10 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-[#05050A]/96 backdrop-blur-xl p-4 md:p-10 overflow-y-auto">
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex items-center gap-2.5">
           <form
             onSubmit={handleFormSubmit}
-            className="flex items-center gap-2.5 flex-1 bg-white border border-[#DCE6F2] rounded-2xl px-4 py-2.5 focus-within:border-[#236BCE] shadow-xs"
+            className="flex items-center gap-2.5 flex-1 bg-[#11111A] border border-white/12 rounded-2xl px-4 py-2.5 focus-within:border-[#C8F900] shadow-lg"
           >
             {isSearchingLive ? (
-              <Loader2 className="w-5 h-5 text-[#236BCE] animate-spin shrink-0" />
+              <Loader2 className="w-5 h-5 text-[#C8F900] animate-spin shrink-0" />
             ) : (
-              <Search className="w-5 h-5 text-[#236BCE] shrink-0" />
+              <Search className="w-5 h-5 text-[#C8F900] shrink-0" />
             )}
             <input
               type="text"
@@ -321,7 +321,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search Zambian Music, videos, podcasts, artists..."
-              className="w-full min-w-0 bg-transparent text-sm md:text-base focus:outline-none font-medium text-[#071B3A]"
+              className="w-full min-w-0 bg-transparent text-sm md:text-base focus:outline-none font-medium text-white placeholder:text-zinc-500"
             />
             {query && (
               <button
@@ -331,7 +331,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   lastFetchedQueryRef.current = '';
                   setFilter('all');
                 }}
-                className="text-xs text-[#5A6B82] hover:text-[#071B3A] font-semibold shrink-0"
+                className="text-xs text-zinc-400 hover:text-white font-semibold shrink-0"
               >
                 Clear
               </button>
@@ -339,7 +339,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <button
               type="submit"
               disabled={!trimmedQuery || isSearchingLive}
-              className="px-3.5 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white text-xs font-bold shrink-0 inline-flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-xl zed-btn-icon disabled:opacity-50 text-xs font-extrabold shrink-0 inline-flex items-center gap-1.5"
             >
               {isSearchingLive ? 'Searching...' : 'Search'}
             </button>
@@ -348,7 +348,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close search"
-            className="min-h-[44px] min-w-[44px] rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] flex items-center justify-center text-[#071B3A] shrink-0"
+            className="min-h-[44px] min-w-[44px] rounded-2xl bg-[#151520] hover:bg-white/10 border border-white/12 flex items-center justify-center text-white shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -357,7 +357,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         {/* Live suggestions strip when typing */}
         {liveSuggestions.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-            <span className="text-[11px] font-bold text-[#5A6B82] shrink-0 pr-1">Suggestions:</span>
+            <span className="text-[11px] font-bold text-zinc-400 shrink-0 pr-1">Suggestions:</span>
             {liveSuggestions.map((term) => (
               <button
                 key={term}
@@ -366,7 +366,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   setQuery(term);
                   triggerManualDeepSearch(term);
                 }}
-                className="px-3 py-1 rounded-full bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] text-[11px] font-semibold text-[#071B3A] whitespace-nowrap shrink-0 transition-colors"
+                className="px-3 py-1 rounded-full bg-[#151520] hover:bg-[#C8F900] hover:text-[#05050A] border border-white/10 text-[11px] font-semibold text-zinc-200 whitespace-nowrap shrink-0 transition-colors"
               >
                 {term}
               </button>
@@ -382,10 +382,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setFilter(f.id)}
-                className={`px-4 py-2 rounded-2xl text-xs font-bold transition-colors whitespace-nowrap tabular-nums ${
+                className={`px-4 py-2 rounded-full text-xs font-bold transition-colors whitespace-nowrap tabular-nums ${
                   filter === f.id
-                    ? 'bg-[#071B3A] text-white'
-                    : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                    ? 'zed-btn-icon text-white'
+                    : 'bg-[#151520] text-zinc-300 hover:text-white border border-white/10'
                 }`}
               >
                 {f.label}
@@ -396,8 +396,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
         )}
 
         {isSearchingLive && trimmedQuery.length >= 2 && (
-          <div className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#EDF3FC] border border-[#236BCE]/25 text-xs font-bold text-[#071B3A]">
-            <Loader2 className="w-4 h-4 text-[#236BCE] animate-spin shrink-0" />
+          <div className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#151524] border border-[#C8F900]/30 text-xs font-bold text-white">
+            <Loader2 className="w-4 h-4 text-[#C8F900] animate-spin shrink-0" />
             <span>Deep fetching live videos, songs &amp; suggestions for “{trimmedQuery}”...</span>
           </div>
         )}
@@ -409,14 +409,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showPodcasts && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <Mic className="w-4 h-4 text-[#236BCE]" /> Podcasts ({podcastCount})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <Mic className="w-4 h-4 text-[#D946EF]" /> Podcasts ({podcastCount})
                 </h3>
                 {!shouldShowAll('podcasts') && (matchingPodcastShows.length > 6 || matchingPodcastEpisodes.length > 6) && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, podcasts: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All
                   </button>
@@ -435,12 +435,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2]"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10"
                   >
                     <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" fallbackLabel={show.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">Show · {show.hostName}</p>
+                      <h4 className="font-bold text-sm text-white truncate">{show.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">Show · {show.hostName}</p>
                     </div>
                   </button>
                 ))}
@@ -452,14 +452,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       playPodcastEpisode(ep, matchingPodcastEpisodes);
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2]"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10"
                   >
                     <SmartImage src={ep.coverUrl} alt={ep.title} fallbackType="music" fallbackLabel={ep.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{ep.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">Episode · {ep.podcastTitle}</p>
+                      <h4 className="font-bold text-sm text-white truncate">{ep.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">Episode · {ep.podcastTitle}</p>
                     </div>
-                    <Play className="w-4 h-4 text-[#236BCE] shrink-0" />
+                    <Play className="w-4 h-4 text-[#C8F900] shrink-0" />
                   </button>
                 ))}
               </div>
@@ -469,8 +469,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Genres */}
           {showGenres && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-[#236BCE]" /> Genres ({allGenres.length})
+              <h3 className="text-xs font-bold text-zinc-300 mb-3 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#C8F900]" /> Genres ({allGenres.length})
               </h3>
               <div className="flex flex-wrap gap-2">
                 {allGenres.map((genre) => (
@@ -481,7 +481,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setQuery(genre);
                       setFilter('tracks');
                     }}
-                    className="px-4 py-2 rounded-xl bg-white hover:bg-[#071B3A] hover:text-white border border-[#DCE6F2] text-xs font-bold text-[#071B3A] transition-colors"
+                    className="px-4 py-2 rounded-full bg-[#151520] hover:bg-[#C8F900] hover:text-[#05050A] border border-white/10 text-xs font-bold text-white transition-colors"
                   >
                     {genre}
                   </button>
@@ -494,14 +494,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showArtists && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <User className="w-4 h-4 text-[#236BCE]" /> Artists ({matchingArtists.length})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <User className="w-4 h-4 text-[#C8F900]" /> Artists ({matchingArtists.length})
                 </h3>
                 {!shouldShowAll('artists') && matchingArtists.length > 9 && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, artists: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All ({matchingArtists.length})
                   </button>
@@ -517,7 +517,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setActiveTab('artists');
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={artist.avatarUrl}
@@ -527,11 +527,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-11 h-11 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
+                      <p className="font-bold text-sm text-white truncate flex items-center gap-1">
                         <span className="truncate">{artist.displayName}</span>
                         {artist.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                       </p>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <p className="text-xs text-zinc-400 truncate">
                         {artist.genre || 'Artist'} · {formatFollowersMetric(artist.followersCount)}
                       </p>
                     </div>
@@ -547,14 +547,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showCreators && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <Video className="w-4 h-4 text-[#236BCE]" /> Creators ({matchingCreators.length})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <Video className="w-4 h-4 text-[#D946EF]" /> Creators ({matchingCreators.length})
                 </h3>
                 {!shouldShowAll('creators') && matchingCreators.length > 9 && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, creators: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All ({matchingCreators.length})
                   </button>
@@ -570,7 +570,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setActiveTab('artists');
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={creator.avatarUrl}
@@ -580,11 +580,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-11 h-11 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
+                      <p className="font-bold text-sm text-white truncate flex items-center gap-1">
                         <span className="truncate">{creator.displayName}</span>
                         {creator.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                       </p>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <p className="text-xs text-zinc-400 truncate">
                         Creator · {formatFollowersMetric(creator.followersCount)}
                       </p>
                     </div>
@@ -598,14 +598,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showTracks && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <Music className="w-4 h-4 text-[#236BCE]" /> Songs ({matchingTracks.length})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <Music className="w-4 h-4 text-[#C8F900]" /> Songs ({matchingTracks.length})
                 </h3>
                 {!shouldShowAll('tracks') && matchingTracks.length > 12 && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, tracks: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All ({matchingTracks.length})
                   </button>
@@ -620,7 +620,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       playTrack(track, matchingTracks);
                       onClose();
                     }}
-                    className="w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={track.coverUrl}
@@ -632,12 +632,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-12 h-12 rounded-xl object-cover shrink-0"
                     />
                     <div className="flex-1 min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{track.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{track.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         {track.artistName} · {track.genre}
                       </p>
                     </div>
-                    <Play className="w-5 h-5 text-[#236BCE] shrink-0" />
+                    <Play className="w-5 h-5 text-[#C8F900] shrink-0" />
                   </button>
                 ))}
               </div>
@@ -648,14 +648,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showAlbums && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <Disc className="w-4 h-4 text-[#236BCE]" /> Albums ({matchingAlbums.length})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <Disc className="w-4 h-4 text-[#D946EF]" /> Albums ({matchingAlbums.length})
                 </h3>
                 {!shouldShowAll('albums') && matchingAlbums.length > 9 && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, albums: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All ({matchingAlbums.length})
                   </button>
@@ -671,7 +671,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setActiveTab('music');
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={album.coverUrl}
@@ -683,8 +683,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-12 h-12 rounded-xl object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{album.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         {album.artistName} · {album.trackIds.length} tracks
                       </p>
                     </div>
@@ -698,14 +698,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showPlaylists && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <ListMusic className="w-4 h-4 text-[#236BCE]" /> Playlists ({matchingPlaylists.length})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <ListMusic className="w-4 h-4 text-[#C8F900]" /> Playlists ({matchingPlaylists.length})
                 </h3>
                 {!shouldShowAll('playlists') && matchingPlaylists.length > 9 && (
                   <button
                     type="button"
                     onClick={() => setExpandedGroups((p) => ({ ...p, playlists: true }))}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Show All ({matchingPlaylists.length})
                   </button>
@@ -725,14 +725,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
-                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#9333EA] to-[#D946EF] text-white flex items-center justify-center shrink-0">
                       <ListMusic className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{pl.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{pl.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         By {pl.ownerName} · {pl.trackIds.length} songs
                       </p>
                     </div>
@@ -746,15 +746,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {showVideos && (
             <div>
               <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
-                  <Video className="w-4 h-4 text-[#236BCE]" /> Videos ({videoCount})
+                <h3 className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                  <Video className="w-4 h-4 text-[#D946EF]" /> Videos ({videoCount})
                 </h3>
                 <div className="flex items-center gap-3">
                   {!shouldShowAll('videos') && (matchingVideos.length > 12 || matchingStreamVideos.length > 12) && (
                     <button
                       type="button"
                       onClick={() => setExpandedGroups((p) => ({ ...p, videos: true }))}
-                      className="text-xs font-bold text-[#236BCE] hover:underline"
+                      className="text-xs font-bold text-[#C8F900] hover:underline"
                     >
                       Show All ({videoCount})
                     </button>
@@ -764,7 +764,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       type="button"
                       disabled={isSearchingLive}
                       onClick={() => triggerManualDeepSearch()}
-                      className="text-xs font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                      className="text-xs font-bold text-[#C8F900] hover:underline inline-flex items-center gap-1"
                     >
                       <Search className="w-3.5 h-3.5" />
                       {isSearchingLive ? 'Searching...' : 'Refresh Live Results'}
@@ -783,7 +783,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setActiveTab('videos');
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={video.thumbnailUrl}
@@ -795,8 +795,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-16 h-11 rounded-xl object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{video.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{video.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         {video.artistName} · {formatViewsMetric(video.views)}
                       </p>
                     </div>
@@ -812,7 +812,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       setActiveTab('videos');
                       onClose();
                     }}
-                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
+                    className="text-left flex items-center gap-3 p-3 rounded-2xl bg-[#11111A] hover:bg-[#171724] border border-white/10 transition-colors"
                   >
                     <SmartImage
                       src={vid.thumbnailUrl}
@@ -822,8 +822,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       className="w-16 h-11 rounded-xl object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{vid.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{vid.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         {vid.channelTitle || 'Zedvevo Videos'}
                         {vid.viewCount > 0 ? ` · ${formatViewsMetric(vid.viewCount)}` : ''}
                       </p>
@@ -837,7 +837,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     type="button"
                     disabled={loadingMoreYouTubeDiscover}
                     onClick={() => void loadMoreYouTubeDiscover()}
-                    className="px-5 py-2.5 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    className="px-5 py-2.5 rounded-2xl zed-btn-icon disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1.5"
                   >
                     <Search className="w-3.5 h-3.5" />
                     {loadingMoreYouTubeDiscover ? 'Loading More Videos...' : 'Load More Videos from YouTube'}
@@ -849,13 +849,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
           {/* Single clean empty state ONLY when ALL visible categories are empty and live search has finished */}
           {visibleSectionsCount === 0 && !isSearchingLive && (
-            <div className="rounded-3xl bg-white border border-[#DCE6F2] p-8 text-center space-y-3">
-              <Search className="w-8 h-8 text-[#236BCE] mx-auto opacity-80" />
+            <div className="rounded-3xl bg-[#11111A] border border-white/10 p-8 text-center space-y-3">
+              <Search className="w-8 h-8 text-[#C8F900] mx-auto opacity-85" />
               <div className="space-y-1">
-                <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-base font-extrabold text-white">
                   {trimmedQuery ? `No results found for “${trimmedQuery}”` : 'Start searching Zedvevo'}
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   {trimmedQuery
                     ? 'Try a different song title, artist name, or search live videos again.'
                     : 'Type a song, artist, album, podcast, or video to search everything.'}
@@ -865,7 +865,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 <button
                   type="button"
                   onClick={() => triggerManualDeepSearch()}
-                  className="px-5 py-2.5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-5 py-2.5 rounded-2xl zed-btn-icon text-xs font-extrabold inline-flex items-center gap-1.5"
                 >
                   <Search className="w-3.5 h-3.5" /> Search Live Again
                 </button>

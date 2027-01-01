@@ -36,16 +36,16 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-6">
-          <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-xl border border-[#DCE6F2] text-center space-y-4">
-            <div className="w-14 h-14 bg-[#EDF3FC] text-[#236BCE] rounded-2xl flex items-center justify-center mx-auto">
+        <div className="min-h-screen bg-[#05050A] flex items-center justify-center p-6">
+          <div className="bg-[#11111A] rounded-3xl max-w-md w-full p-8 shadow-xl border border-white/10 text-center space-y-4">
+            <div className="w-14 h-14 bg-[#C8F900]/15 text-[#C8F900] border border-[#C8F900]/30 rounded-2xl flex items-center justify-center mx-auto">
               <AlertTriangle className="w-7 h-7" />
             </div>
-            <h2 className="text-xl font-bold text-[#071B3A]">Something went wrong</h2>
-            <p className="text-sm text-[#5A6B82] break-words">{this.state.message}</p>
+            <h2 className="text-xl font-bold text-white">Something went wrong</h2>
+            <p className="text-sm text-zinc-400 break-words">{this.state.message}</p>
             <button
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 bg-[#071B3A] hover:bg-[#102D52] text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition-colors"
+              className="inline-flex items-center gap-2 bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold text-sm px-5 py-2.5 rounded-full transition-colors"
             >
               <RotateCcw className="w-4 h-4" /> Reload Zedvevo
             </button>

@@ -211,7 +211,7 @@ async function renderCroppedBlob(
   const sx = Math.max(0, Math.min(natW - cropW, centerX - cropW / 2));
   const sy = Math.max(0, Math.min(natH - cropH, centerY - cropH / 2));
 
-  ctx.fillStyle = '#071B3A';
+  ctx.fillStyle = '#05050A';
   ctx.fillRect(0, 0, targetW, targetH);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -301,8 +301,8 @@ const ImageWithFallback: React.FC<{
   const safe = getSafeImageUrl(src);
   if (!safe || failed) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-[#071B3A] text-white/80 text-xs font-semibold gap-1 p-2 text-center">
-        <ImageIcon className="w-5 h-5 text-[#67E8F9]" />
+      <div className="w-full h-full flex flex-col items-center justify-center bg-[#0B0B12] text-zinc-400 text-xs font-semibold gap-1 p-2 text-center">
+        <ImageIcon className="w-5 h-5 text-[#C8F900]" />
         <span>{label}</span>
       </div>
     );
@@ -1215,10 +1215,10 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#1D4ED8] text-white p-5 sm:p-6 shadow-lg border border-white/10">
+      <div className="rounded-3xl zed-discover-gradient text-white p-5 sm:p-6 shadow-lg border border-white/15">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#67E8F9]">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
               <Sparkles className="w-4 h-4" />
               Admin Content Management
             </div>
@@ -1247,10 +1247,10 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     setMode(tab.id);
                     setInlineFeedback(null);
                   }}
-                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-extrabold transition cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-extrabold transition cursor-pointer ${
                     active
-                      ? 'bg-white text-[#071B3A] shadow-md'
-                      : 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
+                      ? 'bg-[#C8F900] text-[#05050A] shadow-md'
+                      : 'bg-black/35 text-white hover:bg-black/55 border border-white/20'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -1267,14 +1267,14 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
         <div
           className={`flex items-start gap-3 p-4 rounded-2xl border text-sm font-semibold ${
             inlineFeedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-red-50 border-red-200 text-red-900'
+              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+              : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
           }`}
         >
           {inlineFeedback.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
           ) : (
-            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <AlertCircle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" />
           )}
           <span className="flex-1 leading-relaxed">{inlineFeedback.text}</span>
           <button
@@ -1290,21 +1290,21 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
       {/* HISTORY TAB */}
       {mode === 'history' && (
-        <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 sm:p-6 space-y-4">
+        <div className="ios-card rounded-3xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
-              <h3 className="text-lg font-black text-[#071B3A]">Content Edit History & Version Snapshots</h3>
-              <p className="text-sm text-[#334155]">
+              <h3 className="text-lg font-black text-white">Content Edit History & Version Snapshots</h3>
+              <p className="text-sm text-zinc-400">
                 Every save logs an entry in Admin Audit Logs and keeps a restorable snapshot here.
               </p>
             </div>
           </div>
 
           {versions.length === 0 ? (
-            <div className="p-10 text-center rounded-2xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1]">
-              <Clock className="w-8 h-8 mx-auto text-[#64748B] mb-2" />
-              <p className="text-sm font-bold text-[#071B3A]">No content edits recorded in this browser yet.</p>
-              <p className="text-xs text-[#475569] mt-1">
+            <div className="p-10 text-center rounded-2xl bg-[#0B0B12] border border-dashed border-white/15">
+              <Clock className="w-8 h-8 mx-auto text-zinc-500 mb-2" />
+              <p className="text-sm font-bold text-white">No content edits recorded in this browser yet.</p>
+              <p className="text-xs text-zinc-400 mt-1">
                 Edit any song or artist to generate restorable snapshots with previous and updated values.
               </p>
             </div>
@@ -1313,28 +1313,28 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
               {versions.map((snap) => (
                 <div
                   key={snap.id}
-                  className="p-4 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  className="p-4 rounded-2xl border border-white/10 bg-[#151520] flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase ${
                           snap.entityType === 'song'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-indigo-100 text-indigo-800'
+                            ? 'bg-[#C8F900]/15 text-[#C8F900]'
+                            : 'bg-[#D946EF]/20 text-[#F0ABFC]'
                         }`}
                       >
                         {snap.entityType}
                       </span>
-                      <span className="font-black text-[#071B3A] text-sm">{snap.entityLabel}</span>
+                      <span className="font-black text-white text-sm">{snap.entityLabel}</span>
                     </div>
-                    <p className="text-xs text-[#334155]">
-                      Edited by <strong>{snap.editedByEmail}</strong> on{' '}
+                    <p className="text-xs text-zinc-400">
+                      Edited by <strong className="text-zinc-200">{snap.editedByEmail}</strong> on{' '}
                       {new Date(snap.savedAt).toLocaleString()}
                     </p>
-                    <p className="text-xs text-[#475569]">
+                    <p className="text-xs text-zinc-400">
                       Changed fields:{' '}
-                      <span className="font-semibold text-[#071B3A]">
+                      <span className="font-semibold text-white">
                         {snap.changedFields.length > 0 ? snap.changedFields.join(', ') : 'metadata refresh'}
                       </span>
                     </p>
@@ -1362,7 +1362,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         }
                       }
                     }}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-extrabold hover:bg-[#102D52] shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold hover:bg-[#D4FF26] shrink-0 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Restore Snapshot
@@ -1378,16 +1378,16 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
       {mode !== 'history' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* LEFT LIST PANEL */}
-          <div className="xl:col-span-4 bg-white rounded-3xl border border-[#CBD5E1] shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-[#E2E8F0] space-y-3 bg-[#F8FAFC]">
+          <div className="xl:col-span-4 ios-card rounded-3xl overflow-hidden">
+            <div className="p-4 border-b border-white/10 space-y-3 bg-[#0B0B12]">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={mode === 'songs' ? 'Search songs by title, artist, genre...' : 'Search artists by name, handle, email...'}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#94A3B8] text-sm font-medium text-[#071B3A] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1400,10 +1400,10 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       key={flt}
                       type="button"
                       onClick={() => setStatusFilter(flt)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold capitalize transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-full text-xs font-extrabold capitalize transition cursor-pointer ${
                         statusFilter === flt
-                          ? 'bg-[#071B3A] text-white'
-                          : 'bg-white text-[#334155] border border-[#CBD5E1] hover:bg-[#EFF6FF]'
+                          ? 'bg-[#C8F900] text-[#05050A]'
+                          : 'bg-[#151520] text-zinc-300 border border-white/15 hover:bg-white/10'
                       }`}
                     >
                       {flt}
@@ -1414,7 +1414,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                   <button
                     type="button"
                     onClick={handleOpenCreateArtist}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold shadow-sm cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add Artist
@@ -1423,10 +1423,10 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
               </div>
             </div>
 
-            <div className="max-h-[640px] overflow-y-auto divide-y divide-[#E2E8F0]">
+            <div className="max-h-[640px] overflow-y-auto divide-y divide-white/10">
               {mode === 'songs' ? (
                 filteredSongs.length === 0 ? (
-                  <p className="p-6 text-center text-sm text-[#475569]">No matching songs found.</p>
+                  <p className="p-6 text-center text-sm text-zinc-400">No matching songs found.</p>
                 ) : (
                   filteredSongs.map((track) => {
                     const art = resolveTrackArtwork(track);
@@ -1437,17 +1437,17 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         type="button"
                         onClick={() => handleSelectSong(track)}
                         className={`w-full text-left p-3.5 flex items-center gap-3 transition cursor-pointer ${
-                          isSelected ? 'bg-[#EFF6FF] border-l-4 border-[#236BCE]' : 'hover:bg-[#F8FAFC]'
+                          isSelected ? 'bg-[#C8F900]/10 border-l-4 border-[#C8F900]' : 'hover:bg-white/5'
                         }`}
                       >
-                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#071B3A] shrink-0 border border-[#CBD5E1]">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#151520] shrink-0 border border-white/15">
                           <ImageWithFallback src={art.cover1000} alt={track.title} label="Song" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-extrabold text-[#071B3A] leading-snug break-words">
+                          <div className="text-sm font-extrabold text-white leading-snug break-words">
                             {track.title}
                           </div>
-                          <div className="text-xs font-semibold text-[#334155] truncate">
+                          <div className="text-xs font-semibold text-zinc-400 truncate">
                             {track.artistName}
                             {track.featuring ? ` ft. ${track.featuring}` : ''}
                           </div>
@@ -1455,18 +1455,18 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
                                 track.isPublished
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-800'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-amber-500/20 text-amber-300'
                               }`}
                             >
                               {track.isPublished ? 'Published' : 'Hidden'}
                             </span>
                             {track.featured && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-100 text-blue-800">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-[#C8F900]/20 text-[#C8F900]">
                                 Featured
                               </span>
                             )}
-                            <span className="text-[10px] text-[#475569] font-medium">
+                            <span className="text-[10px] text-zinc-400 font-medium">
                               {(track.plays || 0).toLocaleString()} plays
                             </span>
                           </div>
@@ -1476,7 +1476,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                   })
                 )
               ) : filteredArtists.length === 0 ? (
-                <p className="p-6 text-center text-sm text-[#475569]">No matching artists found.</p>
+                <p className="p-6 text-center text-sm text-zinc-400">No matching artists found.</p>
               ) : (
                 filteredArtists.map((artist) => {
                   const isSelected = selectedArtistUid === artist.uid;
@@ -1486,29 +1486,29 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       type="button"
                       onClick={() => handleSelectArtist(artist)}
                       className={`w-full text-left p-3.5 flex items-center gap-3 transition cursor-pointer ${
-                        isSelected ? 'bg-[#EFF6FF] border-l-4 border-[#236BCE]' : 'hover:bg-[#F8FAFC]'
+                        isSelected ? 'bg-[#C8F900]/10 border-l-4 border-[#C8F900]' : 'hover:bg-white/5'
                       }`}
                     >
-                      <div className="w-12 h-12 rounded-full overflow-hidden bg-[#071B3A] shrink-0 border border-[#CBD5E1]">
+                      <div className="w-12 h-12 rounded-full overflow-hidden bg-[#151520] shrink-0 border border-white/15">
                         <ImageWithFallback src={artist.avatarUrl} alt={artist.displayName} label="Art" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-sm font-extrabold text-[#071B3A] break-words">
+                          <span className="text-sm font-extrabold text-white break-words">
                             {artist.displayName}
                           </span>
-                          {artist.verified && <ShieldCheck className="w-4 h-4 text-[#236BCE] shrink-0" />}
+                          {artist.verified && <ShieldCheck className="w-4 h-4 text-[#C8F900] shrink-0" />}
                         </div>
-                        <div className="text-xs font-semibold text-[#334155] truncate">
+                        <div className="text-xs font-semibold text-zinc-400 truncate">
                           {artist.username ? `@${artist.username} · ` : ''}
                           {artist.tracksCount} song(s)
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-100 text-slate-700 capitalize">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-white/10 text-zinc-300 capitalize">
                             {artist.role}
                           </span>
                           {artist.featured && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-100 text-blue-800">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-[#C8F900]/20 text-[#C8F900]">
                               Featured
                             </span>
                           )}
@@ -1524,24 +1524,24 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
           {/* RIGHT EDITOR PANEL */}
           <div className="xl:col-span-8 space-y-5">
             {mode === 'songs' && (!selectedSong || !songDraft) && (
-              <div className="bg-white rounded-3xl border border-[#CBD5E1] p-10 text-center space-y-2">
-                <Disc3 className="w-10 h-10 mx-auto text-[#236BCE]" />
-                <h3 className="text-lg font-black text-[#071B3A]">Select a song to edit</h3>
-                <p className="text-sm text-[#334155] max-w-md mx-auto">
+              <div className="ios-card rounded-3xl p-10 text-center space-y-2">
+                <Disc3 className="w-10 h-10 mx-auto text-[#C8F900]" />
+                <h3 className="text-lg font-black text-white">Select a song to edit</h3>
+                <p className="text-sm text-zinc-400 max-w-md mx-auto">
                   Choose any published or hidden song from the left list to edit metadata, crop artwork, replace audio, preview across mobile and desktop, and save safely.
                 </p>
               </div>
             )}
 
             {mode === 'artists' && showCreateArtist && (
-              <div className="bg-white rounded-3xl border border-[#236BCE]/40 shadow-sm p-5 sm:p-6 space-y-5">
+              <div className="ios-card rounded-3xl border border-[#C8F900]/35 shadow-sm p-5 sm:p-6 space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
                       New Artist Profile
                     </div>
-                    <h3 className="text-lg font-black text-[#071B3A]">Add Artist to Zedvevo</h3>
-                    <p className="text-xs text-[#475569] mt-0.5">
+                    <h3 className="text-lg font-black text-white">Add Artist to Zedvevo</h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
                       Creates a real artist profile in Supabase with optional profile photo and cover artwork.
                     </p>
                   </div>
@@ -1551,7 +1551,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       resetCreateArtistForm();
                       setShowCreateArtist(false);
                     }}
-                    className="p-2 rounded-xl border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                    className="p-2 rounded-xl border border-white/15 text-zinc-300 hover:bg-white/10 cursor-pointer"
                     aria-label="Close new artist form"
                   >
                     <X className="w-4 h-4" />
@@ -1559,13 +1559,13 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] space-y-3">
+                  <div className="p-4 rounded-2xl border border-white/10 bg-[#151520] space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold uppercase text-[#071B3A]">Profile Photo</span>
+                      <span className="text-xs font-extrabold uppercase text-white">Profile Photo</span>
                       <button
                         type="button"
                         onClick={() => newArtistAvatarInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         Upload
@@ -1578,17 +1578,17 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         onChange={(e) => handlePickNewArtistImage('avatar', e)}
                       />
                     </div>
-                    <div className="w-24 h-24 mx-auto rounded-full overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                    <div className="w-24 h-24 mx-auto rounded-full overflow-hidden border border-white/15 bg-[#0B0B12]">
                       <ImageWithFallback src={newArtistAvatarPreview} alt="New artist avatar" label="Photo" />
                     </div>
                   </div>
-                  <div className="p-4 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] space-y-3">
+                  <div className="p-4 rounded-2xl border border-white/10 bg-[#151520] space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold uppercase text-[#071B3A]">Cover Image</span>
+                      <span className="text-xs font-extrabold uppercase text-white">Cover Image</span>
                       <button
                         type="button"
                         onClick={() => newArtistCoverInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         Upload
@@ -1601,7 +1601,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         onChange={(e) => handlePickNewArtistImage('cover', e)}
                       />
                     </div>
-                    <div className="aspect-[16/7] w-full rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                    <div className="aspect-[16/7] w-full rounded-xl overflow-hidden border border-white/15 bg-[#0B0B12]">
                       <ImageWithFallback src={newArtistCoverPreview} alt="New artist cover" label="Cover" />
                     </div>
                   </div>
@@ -1609,82 +1609,82 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Display Name *</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">Display Name *</span>
                     <input
                       type="text"
                       value={newArtistName}
                       onChange={(e) => setNewArtistName(e.target.value)}
                       placeholder="e.g. Slapdee"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Username / Handle</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">Username / Handle</span>
                     <input
                       type="text"
                       value={newArtistUsername}
                       onChange={(e) => setNewArtistUsername(e.target.value)}
                       placeholder="optional handle"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Primary Genre</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">Primary Genre</span>
                     <input
                       type="text"
                       value={newArtistGenre}
                       onChange={(e) => setNewArtistGenre(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">City</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">City</span>
                     <input
                       type="text"
                       value={newArtistCity}
                       onChange={(e) => setNewArtistCity(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
                   <label className="space-y-1.5 block md:col-span-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Country</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">Country</span>
                     <input
                       type="text"
                       value={newArtistCountry}
                       onChange={(e) => setNewArtistCountry(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
                 </div>
 
                 <label className="space-y-1.5 block">
-                  <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Biography</span>
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-300">Biography</span>
                   <textarea
                     rows={3}
                     value={newArtistBio}
                     onChange={(e) => setNewArtistBio(e.target.value)}
                     placeholder="Short artist biography..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </label>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
-                    <span className="text-xs font-extrabold text-[#071B3A]">Verified Artist Badge</span>
+                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/10 bg-[#151520] cursor-pointer">
+                    <span className="text-xs font-extrabold text-white">Verified Artist Badge</span>
                     <input
                       type="checkbox"
                       checked={newArtistVerified}
                       onChange={(e) => setNewArtistVerified(e.target.checked)}
-                      className="w-4 h-4 accent-[#236BCE]"
+                      className="w-4 h-4 accent-[#C8F900]"
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
-                    <span className="text-xs font-extrabold text-[#071B3A]">Featured Creator</span>
+                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/10 bg-[#151520] cursor-pointer">
+                    <span className="text-xs font-extrabold text-white">Featured Creator</span>
                     <input
                       type="checkbox"
                       checked={newArtistFeatured}
                       onChange={(e) => setNewArtistFeatured(e.target.checked)}
-                      className="w-4 h-4 accent-[#236BCE]"
+                      className="w-4 h-4 accent-[#C8F900]"
                     />
                   </label>
                 </div>
@@ -1696,7 +1696,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       resetCreateArtistForm();
                       setShowCreateArtist(false);
                     }}
-                    className="px-4 py-2 rounded-xl border border-[#CBD5E1] text-xs font-extrabold text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                    className="px-4 py-2 rounded-full border border-white/15 text-xs font-extrabold text-zinc-300 hover:bg-white/10 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -1704,7 +1704,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     type="button"
                     disabled={creatingArtist}
                     onClick={handleCreateArtist}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold shadow-md cursor-pointer"
                   >
                     {creatingArtist ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                     {creatingArtist ? 'Creating...' : 'Create Artist'}
@@ -1714,16 +1714,16 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
             )}
 
             {mode === 'artists' && !showCreateArtist && (!selectedArtist || !artistDraft) && (
-              <div className="bg-white rounded-3xl border border-[#CBD5E1] p-10 text-center space-y-3">
-                <UserCheck className="w-10 h-10 mx-auto text-[#236BCE]" />
-                <h3 className="text-lg font-black text-[#071B3A]">Select an artist to edit</h3>
-                <p className="text-sm text-[#334155] max-w-md mx-auto">
+              <div className="ios-card rounded-3xl p-10 text-center space-y-3">
+                <UserCheck className="w-10 h-10 mx-auto text-[#C8F900]" />
+                <h3 className="text-lg font-black text-white">Select an artist to edit</h3>
+                <p className="text-sm text-zinc-400 max-w-md mx-auto">
                   Choose any artist or creator profile to update display name, handle, bio, profile photo, cover artwork, and verification status — or create a new artist profile.
                 </p>
                 <button
                   type="button"
                   onClick={handleOpenCreateArtist}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold shadow-sm cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Add New Artist
@@ -1735,23 +1735,23 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
             {mode === 'songs' && selectedSong && songDraft && (
               <div className="space-y-5">
                 {/* Action Bar */}
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="ios-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
                       Editing Existing Record (URL & stats preserved)
                     </div>
-                    <h3 className="text-lg font-black text-[#071B3A] break-words">
+                    <h3 className="text-lg font-black text-white break-words">
                       {songDraft.title || 'Untitled Song'}
                     </h3>
-                    <p className="text-xs text-[#475569] mt-0.5">
-                      ID: <code className="font-mono text-[#071B3A]">{selectedSong.id}</code> · {(selectedSong.plays || 0).toLocaleString()} plays · {(selectedSong.likes || 0).toLocaleString()} likes · {(selectedSong.downloads || 0).toLocaleString()} downloads
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      ID: <code className="font-mono text-zinc-200">{selectedSong.id}</code> · {(selectedSong.plays || 0).toLocaleString()} plays · {(selectedSong.likes || 0).toLocaleString()} likes · {(selectedSong.downloads || 0).toLocaleString()} downloads
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPreviewPanel((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#236BCE] text-[#071B3A] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#C8F900]/40 text-[#C8F900] bg-[#C8F900]/10 hover:bg-[#C8F900]/20 text-xs font-extrabold cursor-pointer"
                     >
                       <Eye className="w-4 h-4" />
                       {showPreviewPanel ? 'Hide Preview' : 'Preview Changes'}
@@ -1760,7 +1760,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       <button
                         type="button"
                         onClick={() => handleRestoreSongVersion(latestSongVersion)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#94A3B8] text-[#071B3A] bg-white hover:bg-[#F8FAFC] text-xs font-extrabold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 text-zinc-200 bg-white/10 hover:bg-white/15 text-xs font-extrabold cursor-pointer"
                       >
                         <RotateCcw className="w-4 h-4" />
                         Restore Previous Version
@@ -1774,7 +1774,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         setSongCrop(DEFAULT_CROP);
                         setInlineFeedback(null);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD5E1] text-[#334155] bg-white hover:bg-[#F1F5F9] text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 text-zinc-300 bg-[#151520] hover:bg-white/10 text-xs font-extrabold cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                       Cancel
@@ -1783,7 +1783,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       type="button"
                       disabled={saving || artworkUploading || audioUploading}
                       onClick={handleSaveSong}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold shadow-md cursor-pointer"
                     >
                       {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                       {saving ? 'Saving...' : 'Save Changes'}
@@ -1793,9 +1793,9 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
                 {/* Live Content Preview */}
                 {showPreviewPanel && (
-                  <div className="bg-white rounded-3xl border border-[#236BCE]/40 shadow-sm p-5 space-y-4">
+                  <div className="ios-card rounded-3xl border border-[#C8F900]/35 p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-[#071B3A] uppercase tracking-wider">
+                      <h4 className="text-sm font-black text-white uppercase tracking-wider">
                         Live Content Preview (Updates Instantly)
                       </h4>
                       <div className="flex flex-wrap gap-1.5">
@@ -1813,10 +1813,10 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                               key={p.id}
                               type="button"
                               onClick={() => setPreviewMode(p.id)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer ${
                                 previewMode === p.id
-                                  ? 'bg-[#236BCE] text-white'
-                                  : 'bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]'
+                                  ? 'bg-[#C8F900] text-[#05050A]'
+                                  : 'bg-[#151520] text-zinc-300 border border-white/10 hover:bg-white/10'
                               }`}
                             >
                               <Icon className="w-3.5 h-3.5" />
@@ -1828,8 +1828,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     </div>
 
                     {previewMode === 'mobile' && (
-                      <div className="max-w-[340px] mx-auto rounded-3xl bg-[#071B3A] text-white p-4 shadow-xl border border-white/15 space-y-3">
-                        <div className="aspect-square w-full rounded-2xl overflow-hidden bg-[#102D52]">
+                      <div className="max-w-[340px] mx-auto rounded-3xl bg-[#05050A] text-white p-4 shadow-xl border border-white/15 space-y-3">
+                        <div className="aspect-square w-full rounded-2xl overflow-hidden bg-[#151520]">
                           <ImageWithFallback
                             src={activeSongPreviewImage}
                             alt={songDraft.title}
@@ -1839,11 +1839,11 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         </div>
                         <div>
                           <div className="text-base font-black leading-snug break-words">{songDraft.title || 'Song Title'}</div>
-                          <div className="text-xs text-[#67E8F9] font-semibold mt-0.5">
+                          <div className="text-xs text-[#C8F900] font-semibold mt-0.5">
                             {songDraft.artistName || 'Artist'}
                             {songDraft.featuring ? ` ft. ${songDraft.featuring}` : ''}
                           </div>
-                          <div className="text-[11px] text-white/75 mt-1">
+                          <div className="text-[11px] text-zinc-400 mt-1">
                             {songDraft.genre} · {songDraft.duration || '0:00'} · {songDraft.releaseDate}
                           </div>
                         </div>
@@ -1854,8 +1854,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     )}
 
                     {previewMode === 'desktop' && (
-                      <div className="rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#102D52] text-white p-5 flex flex-col md:flex-row gap-5 items-center border border-white/15">
-                        <div className="w-36 h-36 rounded-2xl overflow-hidden shrink-0 bg-[#1E3A5F] shadow-lg">
+                      <div className="rounded-2xl zed-discover-gradient text-white p-5 flex flex-col md:flex-row gap-5 items-center border border-white/15">
+                        <div className="w-36 h-36 rounded-2xl overflow-hidden shrink-0 bg-[#151520] shadow-lg">
                           <ImageWithFallback
                             src={activeSongPreviewImage}
                             alt={songDraft.title}
@@ -1865,20 +1865,20 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         </div>
                         <div className="flex-1 min-w-0 w-full space-y-2">
                           <div className="flex flex-wrap gap-1.5">
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#236BCE] text-white">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#C8F900] text-[#05050A]">
                               {songDraft.genre}
                             </span>
                             {songDraft.featured && (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-[#071B3A]">
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-black/40 text-[#C8F900] border border-[#C8F900]/40">
                                 Featured
                               </span>
                             )}
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-white/15 text-white">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-black/30 text-white">
                               {songDraft.isPublished ? 'Published' : 'Hidden'}
                             </span>
                           </div>
                           <h5 className="text-xl font-black break-words">{songDraft.title || 'Song Title'}</h5>
-                          <p className="text-sm font-semibold text-[#67E8F9]">
+                          <p className="text-sm font-semibold text-[#C8F900]">
                             {songDraft.artistName || 'Artist'}
                             {songDraft.featuring ? ` ft. ${songDraft.featuring}` : ''}
                             {songDraft.producer ? ` · Prod. ${songDraft.producer}` : ''}
@@ -1896,8 +1896,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     {previewMode === 'thumbnails' && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div className="space-y-1.5">
-                          <div className="text-xs font-extrabold text-[#334155]">Square Cover (1000×1000)</div>
-                          <div className="aspect-square max-w-[180px] rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                          <div className="text-xs font-extrabold text-zinc-300">Square Cover (1000×1000)</div>
+                          <div className="aspect-square max-w-[180px] rounded-xl overflow-hidden border border-white/15 bg-[#0B0B12]">
                             <ImageWithFallback
                               src={activeSongPreviewImage}
                               alt="Square cover preview"
@@ -1906,8 +1906,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           </div>
                         </div>
                         <div className="space-y-1.5">
-                          <div className="text-xs font-extrabold text-[#334155]">Card Thumbnail (1280×720)</div>
-                          <div className="aspect-video w-full rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                          <div className="text-xs font-extrabold text-zinc-300">Card Thumbnail (1280×720)</div>
+                          <div className="aspect-video w-full rounded-xl overflow-hidden border border-white/15 bg-[#0B0B12]">
                             <ImageWithFallback
                               src={songArtworkPreviewUrl || songDraft.thumbnailVariants?.thumb1280 || activeSongPreviewImage}
                               alt="16:9 thumbnail preview"
@@ -1916,8 +1916,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           </div>
                         </div>
                         <div className="space-y-1.5">
-                          <div className="text-xs font-extrabold text-[#334155]">Mobile Card (480×270)</div>
-                          <div className="aspect-video max-w-[200px] rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                          <div className="text-xs font-extrabold text-zinc-300">Mobile Card (480×270)</div>
+                          <div className="aspect-video max-w-[200px] rounded-xl overflow-hidden border border-white/15 bg-[#0B0B12]">
                             <ImageWithFallback
                               src={songArtworkPreviewUrl || songDraft.mobileThumbnailUrl || activeSongPreviewImage}
                               alt="Mobile thumbnail preview"
@@ -1929,21 +1929,21 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     )}
 
                     {previewMode === 'share' && (
-                      <div className="max-w-lg mx-auto rounded-2xl overflow-hidden border border-[#CBD5E1] bg-[#F8FAFC] shadow-sm">
-                        <div className="aspect-[1200/630] w-full bg-[#071B3A] overflow-hidden">
+                      <div className="max-w-lg mx-auto rounded-2xl overflow-hidden border border-white/15 bg-[#151520] shadow-sm">
+                        <div className="aspect-[1200/630] w-full bg-[#05050A] overflow-hidden">
                           <ImageWithFallback
                             src={songArtworkPreviewUrl || songDraft.ogImageUrl || activeSongPreviewImage}
                             alt="Social share preview"
                             style={previewImageStyle(songCrop)}
                           />
                         </div>
-                        <div className="p-3.5 space-y-1 bg-white">
-                          <div className="text-[11px] font-bold uppercase text-[#236BCE]">zedvevo.xyz</div>
-                          <div className="text-sm font-black text-[#071B3A] break-words">
+                        <div className="p-3.5 space-y-1 bg-[#11111A]">
+                          <div className="text-[11px] font-bold uppercase text-[#C8F900]">zedvevo.xyz</div>
+                          <div className="text-sm font-black text-white break-words">
                             {songDraft.title || 'Song Title'} — {songDraft.artistName || 'Artist'}
                             {songDraft.featuring ? ` ft. ${songDraft.featuring}` : ''}
                           </div>
-                          <div className="text-xs text-[#334155] line-clamp-2">
+                          <div className="text-xs text-zinc-400 line-clamp-2">
                             {songDraft.description || `Stream and download ${songDraft.title} by ${songDraft.artistName} on Zedvevo.`}
                           </div>
                         </div>
@@ -1953,29 +1953,29 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                 )}
 
                 {/* Core Metadata Fields */}
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-4">
-                  <h4 className="text-base font-black text-[#071B3A]">Song Details & Publishing Controls</h4>
+                <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-4">
+                  <h4 className="text-base font-black text-white">Song Details & Publishing Controls</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Song Title *</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Song Title *</span>
                       <input
                         type="text"
                         value={songDraft.title}
                         onChange={(e) => setSongDraft({ ...songDraft, title: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Main Artist Name * (Admin Only)</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Main Artist Name * (Admin Only)</span>
                       <input
                         type="text"
                         value={songDraft.artistName}
                         onChange={(e) => setSongDraft({ ...songDraft, artistName: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Link Artist Profile (Admin Only)</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Link Artist Profile (Admin Only)</span>
                       <select
                         value={songDraft.artistId}
                         onChange={(e) => {
@@ -1987,74 +1987,74 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                             ...(matched ? { artistName: matched.displayName } : {}),
                           });
                         }}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] bg-white text-sm font-semibold text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-white/15 bg-[#151520] text-sm font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                       >
-                        <option value="">Keep current artist ID</option>
+                        <option value="" className="bg-[#151520] text-white">Keep current artist ID</option>
                         {mergedArtists.map((a) => (
-                          <option key={a.uid} value={a.uid}>
+                          <option key={a.uid} value={a.uid} className="bg-[#151520] text-white">
                             {a.displayName} {a.username ? `(@${a.username})` : ''}
                           </option>
                         ))}
                       </select>
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Featured Artists</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Featured Artists</span>
                       <input
                         type="text"
                         value={songDraft.featuring}
                         placeholder="e.g. Artist B, Artist C"
                         onChange={(e) => setSongDraft({ ...songDraft, featuring: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Producer</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Producer</span>
                       <input
                         type="text"
                         value={songDraft.producer}
                         placeholder="Producer name"
                         onChange={(e) => setSongDraft({ ...songDraft, producer: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Genre</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Genre</span>
                       <input
                         type="text"
                         value={songDraft.genre}
                         onChange={(e) => setSongDraft({ ...songDraft, genre: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Release Date</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Release Date</span>
                       <input
                         type="date"
                         value={songDraft.releaseDate.slice(0, 10)}
                         onChange={(e) => setSongDraft({ ...songDraft, releaseDate: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                   </div>
 
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Description</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Description</span>
                     <textarea
                       rows={3}
                       value={songDraft.description}
                       onChange={(e) => setSongDraft({ ...songDraft, description: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
 
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Lyrics</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Lyrics</span>
                     <textarea
                       rows={5}
                       value={songDraft.lyrics}
                       placeholder="Optional song lyrics..."
                       onChange={(e) => setSongDraft({ ...songDraft, lyrics: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A] font-mono focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 font-mono focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
 
@@ -2070,14 +2070,14 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     ).map((opt) => (
                       <label
                         key={opt.key}
-                        className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer"
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl border border-white/10 bg-[#151520] cursor-pointer"
                       >
-                        <span className="text-xs font-extrabold text-[#071B3A]">{opt.label}</span>
+                        <span className="text-xs font-extrabold text-white">{opt.label}</span>
                         <input
                           type="checkbox"
                           checked={Boolean(songDraft[opt.key])}
                           onChange={(e) => setSongDraft({ ...songDraft, [opt.key]: e.target.checked })}
-                          className="w-4 h-4 accent-[#236BCE]"
+                          className="w-4 h-4 accent-[#C8F900]"
                         />
                       </label>
                     ))}
@@ -2085,18 +2085,18 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                 </div>
 
                 {/* Artwork Crop & Replacement Editor */}
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-4">
+                <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-base font-black text-[#071B3A]">Song Artwork Editor (Crop, Resize & Thumbnails)</h4>
-                      <p className="text-xs text-[#334155]">
+                      <h4 className="text-base font-black text-white">Song Artwork Editor (Crop, Resize & Thumbnails)</h4>
+                      <p className="text-xs text-zinc-400">
                         Automatically builds 1000×1000 cover, 1280×720 card, 1200×630 share image, and 480×270 mobile thumbnail.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => songArtworkInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer"
                     >
                       <Upload className="w-4 h-4" />
                       Select New Artwork
@@ -2111,7 +2111,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
-                    <div className="aspect-square max-w-[280px] mx-auto w-full rounded-2xl overflow-hidden border-2 border-[#236BCE]/50 bg-[#071B3A] shadow-md">
+                    <div className="aspect-square max-w-[280px] mx-auto w-full rounded-2xl overflow-hidden border-2 border-[#C8F900]/40 bg-[#05050A] shadow-md">
                       <ImageWithFallback
                         src={activeSongPreviewImage}
                         alt="Song artwork editor preview"
@@ -2121,8 +2121,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     </div>
                     <div className="space-y-4">
                       <label className="block space-y-1">
-                        <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#334155]">
-                          <ZoomIn className="w-3.5 h-3.5" /> Zoom ({songCrop.zoom.toFixed(2)}×)
+                        <span className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-300">
+                          <ZoomIn className="w-3.5 h-3.5 text-[#C8F900]" /> Zoom ({songCrop.zoom.toFixed(2)}×)
                         </span>
                         <input
                           type="range"
@@ -2131,11 +2131,11 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           step={0.05}
                           value={songCrop.zoom}
                           onChange={(e) => setSongCrop({ ...songCrop, zoom: Number(e.target.value) })}
-                          className="w-full accent-[#236BCE]"
+                          className="w-full accent-[#C8F900]"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-xs font-extrabold text-[#334155]">
+                        <span className="text-xs font-extrabold text-zinc-300">
                           Horizontal Position ({songCrop.offsetX}%)
                         </span>
                         <input
@@ -2145,11 +2145,11 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           step={2}
                           value={songCrop.offsetX}
                           onChange={(e) => setSongCrop({ ...songCrop, offsetX: Number(e.target.value) })}
-                          className="w-full accent-[#236BCE]"
+                          className="w-full accent-[#C8F900]"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-xs font-extrabold text-[#334155]">
+                        <span className="text-xs font-extrabold text-zinc-300">
                           Vertical Position ({songCrop.offsetY}%)
                         </span>
                         <input
@@ -2159,14 +2159,14 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           step={2}
                           value={songCrop.offsetY}
                           onChange={(e) => setSongCrop({ ...songCrop, offsetY: Number(e.target.value) })}
-                          className="w-full accent-[#236BCE]"
+                          className="w-full accent-[#C8F900]"
                         />
                       </label>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => setSongCrop(DEFAULT_CROP)}
-                          className="px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-extrabold text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                          className="px-3.5 py-2 rounded-full border border-white/15 bg-white/10 text-xs font-extrabold text-white hover:bg-white/15 cursor-pointer"
                         >
                           Reset Crop
                         </button>
@@ -2174,15 +2174,15 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           type="button"
                           disabled={artworkUploading || !activeSongPreviewImage}
                           onClick={handleApplySongCropNow}
-                          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                         >
                           {artworkUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
                           {artworkUploading ? `Uploading ${artworkProgress}%` : 'Upload Cropped Artwork & Thumbnails'}
                         </button>
                       </div>
                       {artworkUploading && (
-                        <div className="w-full h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
-                          <div className="h-full bg-[#236BCE] transition-all" style={{ width: `${artworkProgress}%` }} />
+                        <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                          <div className="h-full bg-[#C8F900] transition-all" style={{ width: `${artworkProgress}%` }} />
                         </div>
                       )}
                     </div>
@@ -2190,11 +2190,11 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                 </div>
 
                 {/* Audio File Editor */}
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-4">
+                <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-base font-black text-[#071B3A]">Audio File Editor</h4>
-                      <p className="text-xs text-[#334155]">
+                      <h4 className="text-base font-black text-white">Audio File Editor</h4>
+                      <p className="text-xs text-zinc-400">
                         Safely replaces playback and download audio while keeping the existing song record, link, and statistics intact.
                       </p>
                     </div>
@@ -2202,7 +2202,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       type="button"
                       disabled={audioUploading}
                       onClick={() => songAudioInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold cursor-pointer"
                     >
                       {audioUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileAudio className="w-4 h-4" />}
                       {audioUploading ? `Uploading ${audioProgress}%` : 'Upload Replacement Audio'}
@@ -2218,29 +2218,29 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
                   {audioUploading && (
                     <div className="space-y-1">
-                      <div className="w-full h-2.5 rounded-full bg-[#E2E8F0] overflow-hidden">
-                        <div className="h-full bg-[#236BCE] transition-all" style={{ width: `${audioProgress}%` }} />
+                      <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full bg-[#C8F900] transition-all" style={{ width: `${audioProgress}%` }} />
                       </div>
-                      <p className="text-xs font-semibold text-[#334155]">Uploading audio file… {audioProgress}%</p>
+                      <p className="text-xs font-semibold text-zinc-300">Uploading audio file… {audioProgress}%</p>
                     </div>
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1]">
-                      <div className="text-[11px] font-bold uppercase text-[#475569]">Filename</div>
-                      <div className="text-xs font-extrabold text-[#071B3A] break-all mt-0.5">
+                    <div className="p-3 rounded-xl bg-[#151520] border border-white/10">
+                      <div className="text-[11px] font-bold uppercase text-zinc-400">Filename</div>
+                      <div className="text-xs font-extrabold text-white break-all mt-0.5">
                         {replacementAudioName || extractFilename(songDraft.audioUrl)}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1]">
-                      <div className="text-[11px] font-bold uppercase text-[#475569]">Duration</div>
-                      <div className="text-xs font-extrabold text-[#071B3A] mt-0.5">
+                    <div className="p-3 rounded-xl bg-[#151520] border border-white/10">
+                      <div className="text-[11px] font-bold uppercase text-zinc-400">Duration</div>
+                      <div className="text-xs font-extrabold text-white mt-0.5">
                         {audioProbeDuration ? formatDuration(audioProbeDuration) : songDraft.duration || 'Unknown'}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1]">
-                      <div className="text-[11px] font-bold uppercase text-[#475569]">File Size</div>
-                      <div className="text-xs font-extrabold text-[#071B3A] mt-0.5">{formatBytes(audioFileSize)}</div>
+                    <div className="p-3 rounded-xl bg-[#151520] border border-white/10">
+                      <div className="text-[11px] font-bold uppercase text-zinc-400">File Size</div>
+                      <div className="text-xs font-extrabold text-white mt-0.5">{formatBytes(audioFileSize)}</div>
                     </div>
                   </div>
 
@@ -2256,7 +2256,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       }}
                     />
                   ) : (
-                    <p className="text-xs text-red-700 font-semibold">No audio URL found for this song.</p>
+                    <p className="text-xs text-rose-400 font-semibold">No audio URL found for this song.</p>
                   )}
                 </div>
               </div>
@@ -2265,23 +2265,23 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
             {/* ARTIST EDITOR */}
             {mode === 'artists' && !showCreateArtist && selectedArtist && artistDraft && (
               <div className="space-y-5">
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
                       Artist Profile Editor
                     </div>
-                    <h3 className="text-lg font-black text-[#071B3A] break-words">
+                    <h3 className="text-lg font-black text-white break-words">
                       {artistDraft.displayName || 'Artist'}
                     </h3>
-                    <p className="text-xs text-[#475569] mt-0.5">
-                      UID: <code className="font-mono text-[#071B3A]">{selectedArtist.uid}</code> · Renaming updates {selectedArtistImpact.songs} song(s), {selectedArtistImpact.albums} album(s), and {selectedArtistImpact.videos} video(s) safely.
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      UID: <code className="font-mono text-zinc-200">{selectedArtist.uid}</code> · Renaming updates {selectedArtistImpact.songs} song(s), {selectedArtistImpact.albums} album(s), and {selectedArtistImpact.videos} video(s) safely.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPreviewPanel((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#236BCE] text-[#071B3A] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D946EF]/40 text-[#F0ABFC] bg-[#D946EF]/15 hover:bg-[#D946EF]/25 text-xs font-extrabold cursor-pointer"
                     >
                       <Eye className="w-4 h-4" />
                       {showPreviewPanel ? 'Hide Preview' : 'Preview Changes'}
@@ -2290,7 +2290,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       <button
                         type="button"
                         onClick={() => handleRestoreArtistVersion(latestArtistVersion)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#94A3B8] text-[#071B3A] bg-white hover:bg-[#F8FAFC] text-xs font-extrabold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 text-white bg-white/10 hover:bg-white/15 text-xs font-extrabold cursor-pointer"
                       >
                         <RotateCcw className="w-4 h-4" />
                         Restore Previous Version
@@ -2304,7 +2304,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         setArtistCoverFile(null);
                         setInlineFeedback(null);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD5E1] text-[#334155] bg-white hover:bg-[#F1F5F9] text-xs font-extrabold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 text-zinc-300 bg-white/5 hover:bg-white/10 text-xs font-extrabold cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                       Cancel
@@ -2316,7 +2316,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                             type="button"
                             disabled={deletingArtistId === selectedArtist.uid}
                             onClick={() => handleDeleteArtist(selectedArtist)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
                           >
                             {deletingArtistId === selectedArtist.uid ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                             Confirm Delete
@@ -2324,7 +2324,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteArtistUid(null)}
-                            className="px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-extrabold text-[#334155] bg-white hover:bg-[#F1F5F9] cursor-pointer"
+                            className="px-3 py-2 rounded-full border border-white/15 text-xs font-extrabold text-zinc-300 bg-white/10 hover:bg-white/15 cursor-pointer"
                           >
                             No
                           </button>
@@ -2333,7 +2333,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteArtistUid(selectedArtist.uid)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 text-red-700 bg-red-50 hover:bg-red-100 text-xs font-extrabold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-rose-400/35 text-rose-300 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-extrabold cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                           Delete Artist
@@ -2344,7 +2344,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       type="button"
                       disabled={saving || artistMediaUploading !== null}
                       onClick={handleSaveArtist}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] text-xs font-extrabold shadow-md cursor-pointer"
                     >
                       {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                       {saving ? 'Saving...' : 'Save Changes'}
@@ -2354,8 +2354,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
                 {/* Live Artist Preview */}
                 {showPreviewPanel && (
-                  <div className="bg-white rounded-3xl border border-[#236BCE]/40 shadow-sm overflow-hidden">
-                    <div className="aspect-[16/5] max-h-44 w-full bg-[#071B3A] overflow-hidden relative">
+                  <div className="bg-[#11111A] rounded-3xl border border-[#C8F900]/35 shadow-sm overflow-hidden">
+                    <div className="aspect-[16/5] max-h-44 w-full bg-[#05050A] overflow-hidden relative">
                       <ImageWithFallback
                         src={activeArtistCoverPreview}
                         alt="Artist cover preview"
@@ -2364,7 +2364,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       />
                     </div>
                     <div className="px-5 pb-5 -mt-10 relative flex flex-col sm:flex-row sm:items-end gap-4">
-                      <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-white shadow-lg bg-[#071B3A] shrink-0">
+                      <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-[#11111A] shadow-lg bg-[#05050A] shrink-0">
                         <ImageWithFallback
                           src={activeArtistAvatarPreview}
                           alt="Artist avatar preview"
@@ -2374,22 +2374,22 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       </div>
                       <div className="flex-1 min-w-0 sm:pt-10">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-xl font-black text-[#071B3A] break-words">
+                          <h4 className="text-xl font-black text-white break-words">
                             {artistDraft.displayName || 'Artist Name'}
                           </h4>
                           {artistDraft.verified && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#236BCE] text-white">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#C8F900] text-[#05050A]">
                               <ShieldCheck className="w-3.5 h-3.5" /> Verified
                             </span>
                           )}
                         </div>
-                        <p className="text-xs font-semibold text-[#334155]">
+                        <p className="text-xs font-semibold text-zinc-400">
                           {artistDraft.username ? `@${artistDraft.username} · ` : ''}
                           {artistDraft.genre || 'Music'} {artistDraft.city ? `· ${artistDraft.city}` : ''}
                           {artistDraft.country ? `, ${artistDraft.country}` : ''}
                         </p>
                         {artistDraft.bio && (
-                          <p className="text-sm text-[#1E293B] mt-1.5 leading-relaxed">{artistDraft.bio}</p>
+                          <p className="text-sm text-zinc-200 mt-1.5 leading-relaxed">{artistDraft.bio}</p>
                         )}
                       </div>
                     </div>
@@ -2398,13 +2398,13 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
                 {/* Artist Media Editors */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-3">
+                  <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-[#071B3A]">Profile Picture</h4>
+                      <h4 className="text-sm font-black text-white">Profile Picture</h4>
                       <button
                         type="button"
                         onClick={() => artistAvatarInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-xl bg-[#236BCE] text-white text-xs font-extrabold cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer"
                       >
                         Upload Photo
                       </button>
@@ -2416,7 +2416,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         onChange={(e) => handlePickArtistMedia('avatar', e)}
                       />
                     </div>
-                    <div className="w-28 h-28 mx-auto rounded-full overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                    <div className="w-28 h-28 mx-auto rounded-full overflow-hidden border border-white/15 bg-[#05050A]">
                       <ImageWithFallback
                         src={activeArtistAvatarPreview}
                         alt="Avatar crop preview"
@@ -2424,7 +2424,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       />
                     </div>
                     <label className="block space-y-1">
-                      <span className="text-[11px] font-bold text-[#334155]">Zoom ({artistAvatarCrop.zoom.toFixed(2)}×)</span>
+                      <span className="text-[11px] font-bold text-zinc-300">Zoom ({artistAvatarCrop.zoom.toFixed(2)}×)</span>
                       <input
                         type="range"
                         min={1}
@@ -2432,21 +2432,21 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         step={0.05}
                         value={artistAvatarCrop.zoom}
                         onChange={(e) => setArtistAvatarCrop({ ...artistAvatarCrop, zoom: Number(e.target.value) })}
-                        className="w-full accent-[#236BCE]"
+                        className="w-full accent-[#C8F900]"
                       />
                     </label>
                     {artistMediaUploading === 'avatar' && (
-                      <p className="text-xs font-semibold text-[#236BCE]">Uploading photo… {artistMediaProgress}%</p>
+                      <p className="text-xs font-semibold text-[#C8F900]">Uploading photo… {artistMediaProgress}%</p>
                     )}
                   </div>
 
-                  <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-3">
+                  <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-[#071B3A]">Artist Cover Artwork</h4>
+                      <h4 className="text-sm font-black text-white">Artist Cover Artwork</h4>
                       <button
                         type="button"
                         onClick={() => artistCoverInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-xl bg-[#236BCE] text-white text-xs font-extrabold cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer"
                       >
                         Upload Cover
                       </button>
@@ -2458,7 +2458,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         onChange={(e) => handlePickArtistMedia('cover', e)}
                       />
                     </div>
-                    <div className="aspect-[16/7] w-full rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                    <div className="aspect-[16/7] w-full rounded-xl overflow-hidden border border-white/15 bg-[#05050A]">
                       <ImageWithFallback
                         src={activeArtistCoverPreview}
                         alt="Cover crop preview"
@@ -2466,7 +2466,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       />
                     </div>
                     <label className="block space-y-1">
-                      <span className="text-[11px] font-bold text-[#334155]">Zoom ({artistCoverCrop.zoom.toFixed(2)}×)</span>
+                      <span className="text-[11px] font-bold text-zinc-300">Zoom ({artistCoverCrop.zoom.toFixed(2)}×)</span>
                       <input
                         type="range"
                         min={1}
@@ -2474,108 +2474,108 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                         step={0.05}
                         value={artistCoverCrop.zoom}
                         onChange={(e) => setArtistCoverCrop({ ...artistCoverCrop, zoom: Number(e.target.value) })}
-                        className="w-full accent-[#236BCE]"
+                        className="w-full accent-[#C8F900]"
                       />
                     </label>
                     {artistMediaUploading === 'cover' && (
-                      <p className="text-xs font-semibold text-[#236BCE]">Uploading cover… {artistMediaProgress}%</p>
+                      <p className="text-xs font-semibold text-[#C8F900]">Uploading cover… {artistMediaProgress}%</p>
                     )}
                   </div>
                 </div>
 
                 {/* Artist Details Form */}
-                <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-5 space-y-4">
-                  <h4 className="text-base font-black text-[#071B3A]">Profile Details & Verification</h4>
+                <div className="bg-[#11111A] rounded-3xl border border-white/10 shadow-sm p-5 space-y-4">
+                  <h4 className="text-base font-black text-white">Profile Details & Verification</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Display Name *</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Display Name *</span>
                       <input
                         type="text"
                         value={artistDraft.displayName}
                         onChange={(e) => setArtistDraft({ ...artistDraft, displayName: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Username / Slug</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Username / Slug</span>
                       <input
                         type="text"
                         value={artistDraft.username}
                         placeholder="artist-handle"
                         onChange={(e) => setArtistDraft({ ...artistDraft, username: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Primary Genre</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Primary Genre</span>
                       <input
                         type="text"
                         value={artistDraft.genre}
                         onChange={(e) => setArtistDraft({ ...artistDraft, genre: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">City</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">City</span>
                       <input
                         type="text"
                         value={artistDraft.city}
                         onChange={(e) => setArtistDraft({ ...artistDraft, city: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Country</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Country</span>
                       <input
                         type="text"
                         value={artistDraft.country}
                         onChange={(e) => setArtistDraft({ ...artistDraft, country: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Location Label</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Location Label</span>
                       <input
                         type="text"
                         value={artistDraft.location}
                         onChange={(e) => setArtistDraft({ ...artistDraft, location: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Contact Email</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Contact Email</span>
                       <input
                         type="email"
                         value={artistDraft.contactEmail}
                         onChange={(e) => setArtistDraft({ ...artistDraft, contactEmail: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Contact Phone</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Contact Phone</span>
                       <input
                         type="text"
                         value={artistDraft.contactPhone}
                         onChange={(e) => setArtistDraft({ ...artistDraft, contactPhone: e.target.value })}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                       />
                     </label>
                   </div>
 
                   <label className="space-y-1.5 block">
-                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Biography</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-400">Biography</span>
                     <textarea
                       rows={4}
                       value={artistDraft.bio}
                       onChange={(e) => setArtistDraft({ ...artistDraft, bio: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-sm font-medium text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </label>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {(['website', 'instagram', 'facebook', 'tiktok', 'twitter', 'spotify'] as const).map((net) => (
                       <label key={net} className="space-y-1 block">
-                        <span className="text-xs font-extrabold uppercase text-[#334155]">{net}</span>
+                        <span className="text-xs font-extrabold uppercase text-zinc-400">{net}</span>
                         <input
                           type="url"
                           value={artistDraft.socialLinks?.[net] || ''}
@@ -2586,29 +2586,29 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                               socialLinks: { ...artistDraft.socialLinks, [net]: e.target.value },
                             })
                           }
-                          className="w-full px-3 py-2 rounded-xl border border-[#94A3B8] text-xs font-medium text-[#071B3A]"
+                          className="w-full px-3 py-2 rounded-xl bg-[#151520] border border-white/15 text-xs font-medium text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                         />
                       </label>
                     ))}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
-                      <span className="text-xs font-extrabold text-[#071B3A]">Verified Artist Badge</span>
+                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/10 bg-[#151520] cursor-pointer">
+                      <span className="text-xs font-extrabold text-white">Verified Artist Badge</span>
                       <input
                         type="checkbox"
                         checked={artistDraft.verified}
                         onChange={(e) => setArtistDraft({ ...artistDraft, verified: e.target.checked })}
-                        className="w-4 h-4 accent-[#236BCE]"
+                        className="w-4 h-4 accent-[#C8F900]"
                       />
                     </label>
-                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
-                      <span className="text-xs font-extrabold text-[#071B3A]">Featured Creator</span>
+                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/10 bg-[#151520] cursor-pointer">
+                      <span className="text-xs font-extrabold text-white">Featured Creator</span>
                       <input
                         type="checkbox"
                         checked={artistDraft.featured}
                         onChange={(e) => setArtistDraft({ ...artistDraft, featured: e.target.checked })}
-                        className="w-4 h-4 accent-[#236BCE]"
+                        className="w-4 h-4 accent-[#C8F900]"
                       />
                     </label>
                   </div>

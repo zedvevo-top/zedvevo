@@ -349,17 +349,17 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       <form onSubmit={handleSaveGlobalSettings} className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-[#236BCE]" /> Global Local Awards Settings
+            <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+              <Trophy className="w-5 h-5 text-[#C8F900]" /> Global Local Awards Settings
             </h3>
-            <p className="text-xs text-[#5A6B82]">
+            <p className="text-xs text-zinc-400">
               Configure default nomination &amp; vote pricing and free campaign defaults in real time.
             </p>
           </div>
           <button
             type="submit"
             disabled={savingGlobal}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-xl text-xs"
+            className="bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold px-5 py-2.5 rounded-full text-xs"
           >
             {savingGlobal ? 'Saving...' : 'Save Global Settings'}
           </button>
@@ -367,40 +367,40 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Default Nomination Fee (ZMW)</label>
+            <label className="block text-[11px] font-bold text-white mb-1">Default Nomination Fee (ZMW)</label>
             <input
               type="number"
               min={0}
               value={defaultNomFee}
               onChange={(e) => setDefaultNomFee(e.target.value)}
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+              className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Default Vote Price (ZMW)</label>
+            <label className="block text-[11px] font-bold text-white mb-1">Default Vote Price (ZMW)</label>
             <input
               type="number"
               min={0}
               value={defaultVoteFee}
               onChange={(e) => setDefaultVoteFee(e.target.value)}
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+              className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
             />
           </div>
-          <label className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] cursor-pointer">
+          <label className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white cursor-pointer">
             <input
               type="checkbox"
               checked={allowFreeNomDefault}
               onChange={(e) => setAllowFreeNomDefault(e.target.checked)}
-              className="accent-[#236BCE]"
+              className="accent-[#C8F900]"
             />
             Free Nominations Default
           </label>
-          <label className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] cursor-pointer">
+          <label className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white cursor-pointer">
             <input
               type="checkbox"
               checked={allowFreeVoteDefault}
               onChange={(e) => setAllowFreeVoteDefault(e.target.checked)}
-              className="accent-[#236BCE]"
+              className="accent-[#C8F900]"
             />
             Free Voting Default
           </label>
@@ -411,12 +411,12 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form onSubmit={handleSaveCampaign} className="ios-card p-6 space-y-3">
           <div className="flex items-center justify-between">
-            <h4 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-              <Award className="w-4 h-4 text-[#236BCE]" />
+            <h4 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#C8F900]" />
               {editingCampaignId ? 'Edit Awards Campaign' : 'Create Awards Campaign'}
             </h4>
             {editingCampaignId && (
-              <button type="button" onClick={resetCampaignForm} className="text-xs font-bold text-[#236BCE]">
+              <button type="button" onClick={resetCampaignForm} className="text-xs font-bold text-[#C8F900] hover:underline">
                 Cancel Edit
               </button>
             )}
@@ -427,14 +427,14 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
             value={campTitle}
             onChange={(e) => setCampTitle(e.target.value)}
             placeholder="Campaign Title (e.g. Lusaka Music Awards 2026)"
-            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+            className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
           />
           <textarea
             rows={2}
             value={campDesc}
             onChange={(e) => setCampDesc(e.target.value)}
             placeholder="Campaign description..."
-            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+            className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
           />
           <div className="flex items-center gap-2">
             <input
@@ -442,10 +442,10 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
               value={campBannerUrl}
               onChange={(e) => setCampBannerUrl(e.target.value)}
               placeholder="Banner Image URL (or upload)"
-              className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
-            <label className="px-3 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold cursor-pointer inline-flex items-center gap-1 shrink-0">
-              <Upload className="w-3.5 h-3.5" /> Upload
+            <label className="px-3 py-2 rounded-xl bg-[#151520] hover:bg-white/10 border border-white/15 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1 shrink-0">
+              <Upload className="w-3.5 h-3.5 text-[#C8F900]" /> Upload
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -459,57 +459,57 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Status</label>
+              <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Status</label>
               <select
                 value={campStatus}
                 onChange={(e) => setCampStatus(e.target.value as AwardsCampaign['status'])}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-2 text-xs font-bold text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="active">Active</option>
-                <option value="draft">Draft</option>
-                <option value="paused">Paused</option>
-                <option value="closed">Closed</option>
+                <option value="active" className="bg-[#151520] text-white">Active</option>
+                <option value="draft" className="bg-[#151520] text-white">Draft</option>
+                <option value="paused" className="bg-[#151520] text-white">Paused</option>
+                <option value="closed" className="bg-[#151520] text-white">Closed</option>
               </select>
             </div>
             <div>
-              <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Nomination (ZMW)</label>
+              <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Nomination (ZMW)</label>
               <input
                 type="number"
                 min={0}
                 value={campNomFee}
                 onChange={(e) => setCampNomFee(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-2 text-xs font-bold"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             <div>
-              <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Vote Price (ZMW)</label>
+              <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Vote Price (ZMW)</label>
               <input
                 type="number"
                 min={0}
                 value={campVoteFee}
                 onChange={(e) => setCampVoteFee(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-2 text-xs font-bold"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-bold text-[#071B3A]">
+          <div className="flex flex-wrap gap-4 text-xs font-bold text-white">
             <label className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={campNominationsOpen} onChange={(e) => setCampNominationsOpen(e.target.checked)} className="accent-[#236BCE]" />
+              <input type="checkbox" checked={campNominationsOpen} onChange={(e) => setCampNominationsOpen(e.target.checked)} className="accent-[#C8F900]" />
               Accept Nominations
             </label>
             <label className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={campFreeNom} onChange={(e) => setCampFreeNom(e.target.checked)} className="accent-[#236BCE]" />
+              <input type="checkbox" checked={campFreeNom} onChange={(e) => setCampFreeNom(e.target.checked)} className="accent-[#C8F900]" />
               Free Nominations
             </label>
             <label className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={campFreeVote} onChange={(e) => setCampFreeVote(e.target.checked)} className="accent-[#236BCE]" />
+              <input type="checkbox" checked={campFreeVote} onChange={(e) => setCampFreeVote(e.target.checked)} className="accent-[#C8F900]" />
               Free Voting
             </label>
           </div>
           <button
             type="submit"
             disabled={campSaving}
-            className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 rounded-xl text-xs"
+            className="w-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold py-2.5 rounded-full text-xs"
           >
             {campSaving ? 'Saving Campaign...' : editingCampaignId ? 'Update Campaign' : 'Create Awards Campaign'}
           </button>
@@ -517,7 +517,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
 
         <div className="ios-card p-6 space-y-3">
           <div className="flex items-center justify-between">
-            <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+            <h4 className="font-display font-extrabold text-base text-white">
               Active &amp; Draft Campaigns ({awardsCampaigns.length})
             </h4>
             {selectedCampaignId && (
@@ -531,22 +531,22 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                     onError(err, 'Failed to publish award winners.');
                   }
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                className="px-3.5 py-1.5 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1"
               >
-                <Crown className="w-3.5 h-3.5 text-[#6BA8FF]" /> Publish Winners
+                <Crown className="w-3.5 h-3.5" /> Publish Winners
               </button>
             )}
           </div>
 
-          <div className="divide-y divide-[#DCE6F2] max-h-72 overflow-y-auto">
+          <div className="divide-y divide-white/10 max-h-72 overflow-y-auto">
             {awardsCampaigns.length === 0 ? (
-              <p className="text-xs text-[#5A6B82] py-4">No awards campaigns yet. Create one on the left.</p>
+              <p className="text-xs text-zinc-400 py-4">No awards campaigns yet. Create one on the left.</p>
             ) : (
               awardsCampaigns.map((c) => (
                 <div
                   key={c.id}
                   className={`py-3 flex items-center justify-between gap-2 px-2 rounded-xl transition-colors ${
-                    selectedCampaignId === c.id ? 'bg-[#EDF3FC]' : ''
+                    selectedCampaignId === c.id ? 'bg-[#C8F900]/10 border border-[#C8F900]/30' : ''
                   }`}
                 >
                   <button
@@ -554,8 +554,8 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                     onClick={() => setSelectedCampaignId(c.id)}
                     className="text-left min-w-0 flex-1"
                   >
-                    <p className="text-xs font-bold text-[#071B3A] truncate">{c.title}</p>
-                    <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                    <p className="text-xs font-bold text-white truncate">{c.title}</p>
+                    <p className="text-[11px] text-zinc-400 tabular-nums">
                       {c.status === 'active' ? 'Votes Open' : c.status === 'paused' ? 'Votes Paused' : 'Votes Closed'} · {c.registrationEnabled === false ? 'Nominations Closed' : 'Nominations Open'} · {(c.totalVotes || 0).toLocaleString()} votes
                     </p>
                   </button>
@@ -573,8 +573,8 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       }}
                       className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
                         c.status === 'active'
-                          ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          ? 'bg-rose-500/15 text-rose-200 border-rose-400/35 hover:bg-rose-500/25'
+                          : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 hover:bg-emerald-500/25'
                       }`}
                     >
                       {c.status === 'active' ? 'Close Votes' : 'Open Votes'}
@@ -592,8 +592,8 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       }}
                       className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
                         c.registrationEnabled === false
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                          ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 hover:bg-emerald-500/25'
+                          : 'bg-amber-500/15 text-amber-200 border-amber-400/35 hover:bg-amber-500/25'
                       }`}
                     >
                       {c.registrationEnabled === false ? 'Open Nominations' : 'Close Nominations'}
@@ -608,12 +608,12 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                           onError(err, 'Failed to change campaign status.');
                         }
                       }}
-                      className="bg-white border border-[#DCE6F2] rounded-lg px-2 py-1 text-[10px] font-bold"
+                      className="bg-[#151520] border border-white/15 rounded-lg px-2 py-1 text-[10px] font-bold text-white"
                     >
-                      <option value="active">Active</option>
-                      <option value="draft">Draft</option>
-                      <option value="paused">Paused</option>
-                      <option value="closed">Closed</option>
+                      <option value="active" className="bg-[#151520] text-white">Active</option>
+                      <option value="draft" className="bg-[#151520] text-white">Draft</option>
+                      <option value="paused" className="bg-[#151520] text-white">Paused</option>
+                      <option value="closed" className="bg-[#151520] text-white">Closed</option>
                     </select>
                     <button
                       type="button"
@@ -629,7 +629,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                         setCampFreeVote(Boolean(c.freeVoting));
                         setCampNominationsOpen(c.registrationEnabled !== false);
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-[#236BCE]"
+                      className="p-1.5 text-zinc-400 hover:text-[#C8F900]"
                       title="Edit Campaign"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -644,7 +644,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                           onError(err, 'Failed to delete campaign.');
                         }
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-rose-600"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                       title="Delete Campaign"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -662,13 +662,13 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Categories CRUD */}
           <div className="ios-card p-6 space-y-4">
-            <form onSubmit={handleSaveCategory} className="space-y-3 border-b border-[#DCE6F2] pb-4">
+            <form onSubmit={handleSaveCategory} className="space-y-3 border-b border-white/10 pb-4">
               <div className="flex items-center justify-between">
-                <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
+                <h4 className="font-display font-extrabold text-sm text-white">
                   {editingCategoryId ? 'Edit Category' : 'Add Award Category'}
                 </h4>
                 {editingCategoryId && (
-                  <button type="button" onClick={resetCategoryForm} className="text-xs font-bold text-[#236BCE]">
+                  <button type="button" onClick={resetCategoryForm} className="text-xs font-bold text-[#C8F900] hover:underline">
                     Cancel
                   </button>
                 )}
@@ -680,7 +680,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   value={catName}
                   onChange={(e) => setCatName(e.target.value)}
                   placeholder="Category Name (e.g. Best Hip Hop Artist)"
-                  className="col-span-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="col-span-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="number"
@@ -688,7 +688,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   value={catSortOrder}
                   onChange={(e) => setCatSortOrder(e.target.value)}
                   placeholder="Order"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <input
@@ -696,7 +696,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 value={catDesc}
                 onChange={(e) => setCatDesc(e.target.value)}
                 placeholder="Category criteria / description (optional)"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -705,7 +705,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   value={catNomFeeOverride}
                   onChange={(e) => setCatNomFeeOverride(e.target.value)}
                   placeholder="Nom Fee Override (ZMW)"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="number"
@@ -713,36 +713,36 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   value={catVotePriceOverride}
                   onChange={(e) => setCatVotePriceOverride(e.target.value)}
                   placeholder="Vote Price Override (ZMW)"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <div className="flex gap-3 text-xs font-bold text-[#071B3A]">
+                <div className="flex gap-3 text-xs font-bold text-white">
                   <label className="flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={catFreeNom} onChange={(e) => setCatFreeNom(e.target.checked)} className="accent-[#236BCE]" />
+                    <input type="checkbox" checked={catFreeNom} onChange={(e) => setCatFreeNom(e.target.checked)} className="accent-[#C8F900]" />
                     Free Nom
                   </label>
                   <label className="flex items-center gap-1 cursor-pointer">
-                    <input type="checkbox" checked={catFreeVote} onChange={(e) => setCatFreeVote(e.target.checked)} className="accent-[#236BCE]" />
+                    <input type="checkbox" checked={catFreeVote} onChange={(e) => setCatFreeVote(e.target.checked)} className="accent-[#C8F900]" />
                     Free Vote
                   </label>
                 </div>
                 <button
                   type="submit"
                   disabled={catSaving}
-                  className="px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                  className="px-4 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" /> {catSaving ? 'Saving...' : editingCategoryId ? 'Update' : 'Add Category'}
                 </button>
               </div>
             </form>
 
-            <div className="divide-y divide-[#DCE6F2] max-h-60 overflow-y-auto">
+            <div className="divide-y divide-white/10 max-h-60 overflow-y-auto">
               {campaignCategories.map((cat) => (
                 <div key={cat.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
-                    <p className="font-bold text-[#071B3A] truncate">{cat.name}</p>
-                    <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                    <p className="font-bold text-white truncate">{cat.name}</p>
+                    <p className="text-[11px] text-zinc-400 tabular-nums">
                       Order #{cat.sortOrder ?? 0} · {(cat.totalVotes || 0).toLocaleString()} votes
                     </p>
                   </div>
@@ -759,7 +759,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                         setCatNomFeeOverride(cat.nominationFeeZmw !== undefined ? String(cat.nominationFeeZmw) : '');
                         setCatVotePriceOverride(cat.votePriceZmw !== undefined ? String(cat.votePriceZmw) : '');
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-[#236BCE]"
+                      className="p-1.5 text-zinc-400 hover:text-[#C8F900]"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -773,7 +773,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                           onError(err, 'Failed to delete category.');
                         }
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-rose-600"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -786,11 +786,11 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
           {/* Add / Edit Nominee */}
           <form onSubmit={handleSaveNominee} className="ios-card p-6 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
+              <h4 className="font-display font-extrabold text-sm text-white">
                 {editingNomineeId ? 'Edit Nominee' : 'Add Award Nominee'}
               </h4>
               {editingNomineeId && (
-                <button type="button" onClick={resetNomineeForm} className="text-xs font-bold text-[#236BCE]">
+                <button type="button" onClick={resetNomineeForm} className="text-xs font-bold text-[#C8F900] hover:underline">
                   Cancel Edit
                 </button>
               )}
@@ -801,13 +801,13 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 required
                 value={nomCategoryId}
                 onChange={(e) => setNomCategoryId(e.target.value)}
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               >
                 {campaignCategories.length === 0 ? (
-                  <option value="">Create a category first</option>
+                  <option value="" className="bg-[#151520] text-white">Create a category first</option>
                 ) : (
                   campaignCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <option key={c.id} value={c.id} className="bg-[#151520] text-white">
                       {c.name}
                     </option>
                   ))
@@ -819,7 +819,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 value={nomName}
                 onChange={(e) => setNomName(e.target.value)}
                 placeholder="Nominee Name / Song"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
@@ -829,7 +829,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 value={nomLocation}
                 onChange={(e) => setNomLocation(e.target.value)}
                 placeholder="City (e.g. Lusaka)"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="number"
@@ -837,38 +837,38 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 value={nomVoteCount}
                 onChange={(e) => setNomVoteCount(e.target.value)}
                 placeholder="Initial Votes"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               />
               <select
                 value={nomStatus}
                 onChange={(e) => setNomStatus(e.target.value as AwardNominee['status'])}
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="approved">Approved</option>
-                <option value="pending_review">Pending Review</option>
-                <option value="rejected">Rejected</option>
-                <option value="suspended">Suspended</option>
+                <option value="approved" className="bg-[#151520] text-white">Approved</option>
+                <option value="pending_review" className="bg-[#151520] text-white">Pending Review</option>
+                <option value="rejected" className="bg-[#151520] text-white">Rejected</option>
+                <option value="suspended" className="bg-[#151520] text-white">Suspended</option>
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2]">
+            <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-[#151520] border border-white/15">
               {nomPhotoUrl && (
                 <SmartImage
                   src={nomPhotoUrl}
                   alt={nomName || 'Nominee photo'}
                   fallbackType="avatar"
                   fallbackLabel={nomName}
-                  className="w-12 h-12 rounded-xl object-cover border border-[#DCE6F2] shrink-0"
+                  className="w-12 h-12 rounded-xl object-cover border border-white/15 shrink-0"
                 />
               )}
               <div className="flex-1 min-w-[160px]">
-                <p className="text-xs font-bold text-[#071B3A]">Nominee Photo</p>
-                <p className="text-[11px] text-[#5A6B82]">
+                <p className="text-xs font-bold text-white">Nominee Photo</p>
+                <p className="text-[11px] text-zinc-400">
                   {nomPhotoUrl ? 'Photo uploaded and ready.' : 'Upload JPG, PNG, or WEBP portrait from your device.'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <label className="px-3 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 border border-[#236BCE]/25">
+                <label className="px-3 py-2 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" /> {uploadingPhoto ? 'Uploading...' : nomPhotoUrl ? 'Change Photo' : 'Upload Photo'}
                   <input
                     type="file"
@@ -886,7 +886,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   <button
                     type="button"
                     onClick={() => setNomPhotoUrl('')}
-                    className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-xs font-bold border border-[#DCE6F2]"
+                    className="px-2.5 py-2 rounded-full bg-[#0B0B12] hover:bg-rose-500/15 text-zinc-300 hover:text-rose-200 text-xs font-bold border border-white/15"
                   >
                     Remove
                   </button>
@@ -899,23 +899,23 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
               value={nomBio}
               onChange={(e) => setNomBio(e.target.value)}
               placeholder="Nominee bio or song highlights..."
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
+              className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
             />
 
             <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-1.5 text-xs font-bold text-white cursor-pointer">
                 <input
                   type="checkbox"
                   checked={nomIsWinner}
                   onChange={(e) => setNomIsWinner(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Mark as Winner
               </label>
               <button
                 type="submit"
                 disabled={nomSaving || campaignCategories.length === 0}
-                className="bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-xs"
+                className="bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] font-extrabold px-5 py-2.5 rounded-full text-xs"
               >
                 {nomSaving ? 'Saving...' : editingNomineeId ? 'Save Nominee' : 'Add Nominee'}
               </button>
@@ -928,10 +928,10 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       <div className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+            <h4 className="font-display font-extrabold text-base text-white">
               Nominees &amp; Real-Time Vote Editor ({campaignNominees.length})
             </h4>
-            <p className="text-xs text-[#5A6B82]">
+            <p className="text-xs text-zinc-400">
               Adjust votes live (+1 / +10 / direct count), approve or suspend nominees, and sync totals in Supabase.
             </p>
           </div>
@@ -940,24 +940,24 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
               type="button"
               disabled={syncingLedger}
               onClick={() => void handleSyncLedger()}
-              className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] disabled:opacity-60 text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full bg-[#151520] hover:bg-white/10 border border-white/15 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${syncingLedger ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${syncingLedger ? 'animate-spin' : ''}`} />
               {syncingLedger ? 'Syncing...' : 'Sync Pending'}
             </button>
             <button
               type="button"
               onClick={exportAwardCsv}
-              className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full bg-[#151520] hover:bg-white/10 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Export CSV
+              <Download className="w-3.5 h-3.5 text-[#C8F900]" /> Export CSV
             </button>
           </div>
         </div>
 
-        <div className="divide-y divide-[#DCE6F2] max-h-[520px] overflow-y-auto">
+        <div className="divide-y divide-white/10 max-h-[520px] overflow-y-auto">
           {campaignNominees.length === 0 ? (
-            <p className="text-xs text-[#5A6B82] py-6 text-center">No nominees in this campaign yet.</p>
+            <p className="text-xs text-zinc-400 py-6 text-center">No nominees in this campaign yet.</p>
           ) : (
             campaignNominees.map((nom) => {
               const catName = awardCategories.find((c) => c.id === nom.categoryId)?.name || 'Category';
@@ -971,14 +971,14 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       alt={nom.name}
                       fallbackType="avatar"
                       fallbackLabel={nom.name}
-                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-[#DCE6F2]"
+                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/15"
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-[#071B3A] truncate flex items-center gap-1.5">
+                      <p className="text-xs font-extrabold text-white truncate flex items-center gap-1.5">
                         <span>{nom.name}</span>
-                        {nom.isWinner && <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+                        {nom.isWinner && <Crown className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />}
                       </p>
-                      <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                      <p className="text-[11px] text-zinc-400 truncate tabular-nums">
                         {catName} · Status: {nom.status} · Current Votes: {currentVotes.toLocaleString()}
                       </p>
                     </div>
@@ -989,7 +989,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       type="button"
                       disabled={savingVoteId === nom.id}
                       onClick={() => void handleAdjustVotesDirect(nom, Math.max(0, currentVotes - 1))}
-                      className="px-2 py-1 rounded-lg bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A]"
+                      className="px-2 py-1 rounded-lg bg-[#151520] border border-white/15 text-xs font-bold text-white hover:bg-white/10"
                     >
                       -1
                     </button>
@@ -998,13 +998,13 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       min={0}
                       value={draftVal}
                       onChange={(e) => setVoteDrafts((prev) => ({ ...prev, [nom.id]: e.target.value }))}
-                      className="w-20 bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-bold text-center tabular-nums"
+                      className="w-20 bg-[#151520] border border-white/15 rounded-lg px-2 py-1 text-xs font-bold text-center text-white tabular-nums focus:outline-none focus:border-[#C8F900]"
                     />
                     <button
                       type="button"
                       disabled={savingVoteId === nom.id}
                       onClick={() => void handleAdjustVotesDirect(nom, Number(draftVal) || 0)}
-                      className="px-2.5 py-1 rounded-lg bg-[#236BCE] text-white text-xs font-bold inline-flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-xs font-extrabold inline-flex items-center gap-1"
                     >
                       <Save className="w-3 h-3" /> Save
                     </button>
@@ -1012,7 +1012,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       type="button"
                       disabled={savingVoteId === nom.id}
                       onClick={() => void handleAdjustVotesDirect(nom, currentVotes + 1)}
-                      className="px-2 py-1 rounded-lg bg-[#EDF3FC] text-xs font-bold text-[#071B3A]"
+                      className="px-2 py-1 rounded-lg bg-[#151520] border border-white/15 text-xs font-bold text-white hover:bg-white/10"
                     >
                       +1
                     </button>
@@ -1020,7 +1020,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                       type="button"
                       disabled={savingVoteId === nom.id}
                       onClick={() => void handleAdjustVotesDirect(nom, currentVotes + 10)}
-                      className="px-2 py-1 rounded-lg bg-[#EDF3FC] text-xs font-bold text-[#071B3A]"
+                      className="px-2 py-1 rounded-lg bg-[#151520] border border-white/15 text-xs font-bold text-white hover:bg-white/10"
                     >
                       +10
                     </button>
@@ -1036,10 +1036,10 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                           onError(err, 'Failed to update nominee status.');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
                         nom.status === 'approved'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-amber-50 text-amber-800'
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                       }`}
                     >
                       {nom.status === 'approved' ? 'Approved' : nom.status}
@@ -1060,7 +1060,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                         setNomStatus(nom.status);
                         setNomIsWinner(Boolean(nom.isWinner));
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-[#236BCE]"
+                      className="p-1.5 text-zinc-400 hover:text-[#C8F900]"
                       title="Edit Nominee"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -1075,7 +1075,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                           onError(err, 'Failed to delete nominee.');
                         }
                       }}
-                      className="p-1.5 text-[#5A6B82] hover:text-rose-600"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                       title="Delete Nominee"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1091,42 +1091,42 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       {/* Live Registrations, Votes & Transactions Summary */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="ios-card p-5 space-y-2">
-          <h5 className="text-xs font-extrabold text-[#071B3A]">
+          <h5 className="text-xs font-extrabold text-white">
             Recent Nominations ({awardRegistrations.length})
           </h5>
           <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
             {awardRegistrations.slice(0, 12).map((r) => (
-              <div key={r.id} className="flex justify-between gap-2 py-1 border-b border-[#F0F4FA] last:border-0">
-                <span className="font-semibold text-[#071B3A] truncate">{r.fullName}</span>
-                <span className="text-[#236BCE] font-bold shrink-0 tabular-nums">K{r.amount}</span>
+              <div key={r.id} className="flex justify-between gap-2 py-1 border-b border-white/10 last:border-0">
+                <span className="font-semibold text-white truncate">{r.fullName}</span>
+                <span className="text-[#C8F900] font-bold shrink-0 tabular-nums">K{r.amount}</span>
               </div>
             ))}
           </div>
         </div>
 
         <div className="ios-card p-5 space-y-2">
-          <h5 className="text-xs font-extrabold text-[#071B3A]">
+          <h5 className="text-xs font-extrabold text-white">
             Recent Votes ({awardVotes.length})
           </h5>
           <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
             {awardVotes.slice(0, 12).map((v) => (
-              <div key={v.id} className="flex justify-between gap-2 py-1 border-b border-[#F0F4FA] last:border-0">
-                <span className="font-semibold text-[#071B3A] truncate">{v.nomineeName || v.nomineeId}</span>
-                <span className="text-[#5A6B82] shrink-0 tabular-nums">+{v.voteQuantity}</span>
+              <div key={v.id} className="flex justify-between gap-2 py-1 border-b border-white/10 last:border-0">
+                <span className="font-semibold text-white truncate">{v.nomineeName || v.nomineeId}</span>
+                <span className="text-zinc-400 shrink-0 tabular-nums">+{v.voteQuantity}</span>
               </div>
             ))}
           </div>
         </div>
 
         <div className="ios-card p-5 space-y-2">
-          <h5 className="text-xs font-extrabold text-[#071B3A]">
+          <h5 className="text-xs font-extrabold text-white">
             Award Transactions ({awardTransactions.length})
           </h5>
           <div className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
             {awardTransactions.slice(0, 12).map((tx) => (
-              <div key={tx.id} className="flex justify-between gap-2 py-1 border-b border-[#F0F4FA] last:border-0">
-                <span className="font-semibold text-[#071B3A] truncate">{tx.paymentReference}</span>
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 shrink-0">
+              <div key={tx.id} className="flex justify-between gap-2 py-1 border-b border-white/10 last:border-0">
+                <span className="font-semibold text-white truncate">{tx.paymentReference}</span>
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-300 shrink-0">
                   <CheckCircle2 className="w-3 h-3" /> {tx.status}
                 </span>
               </div>

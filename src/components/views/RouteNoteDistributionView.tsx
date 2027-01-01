@@ -47,16 +47,16 @@ interface RouteNoteDistributionViewProps {
 const DistributionBrandMark: React.FC = () => (
   <div className="inline-flex items-center gap-3">
     <div
-      className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0"
+      className="w-11 h-11 rounded-2xl bg-[#05050A]/50 border border-white/20 flex items-center justify-center shrink-0"
       aria-hidden="true"
     >
-      <Disc3 className="w-6 h-6 text-white" />
+      <Disc3 className="w-6 h-6 text-[#C8F900]" />
     </div>
     <div>
       <p className="font-display font-extrabold tracking-tight text-white leading-none text-xl sm:text-2xl">
         Music Distribution
       </p>
-      <p className="text-[11px] font-semibold text-blue-100/80 mt-0.5">
+      <p className="text-[11px] font-semibold text-zinc-200/85 mt-0.5">
         In-App Zedvevo Release Studio
       </p>
     </div>
@@ -78,10 +78,10 @@ function formatDate(iso?: string): string {
 
 function statusBadgeStyle(status: string): string {
   if (status === 'paid' || status === 'admin_grant' || status === 'free') {
-    return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    return 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35';
   }
-  if (status === 'pending') return 'bg-amber-100 text-amber-800 border-amber-200';
-  return 'bg-rose-100 text-rose-800 border-rose-200';
+  if (status === 'pending') return 'bg-amber-500/15 text-amber-200 border-amber-400/35';
+  return 'bg-rose-500/15 text-rose-200 border-rose-400/35';
 }
 
 function detectZambianNetwork(raw: string): MobileMoneyNetwork | null {
@@ -335,8 +335,8 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6 pb-36">
-      {/* Native Zedvevo Header Banner (matches Album Studio & Artist Dashboard) */}
-      <section className="rounded-3xl bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1D4E9E] text-white p-6 sm:p-8 shadow-lg">
+      {/* Native Zedvevo Header Banner */}
+      <section className="rounded-3xl zed-discover-gradient border border-white/15 text-white p-6 sm:p-8 shadow-lg">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <DistributionBrandMark />
@@ -347,15 +347,15 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300/40'
                   : accessState === 'PENDING' || phase === 'polling'
                     ? 'bg-amber-500/20 text-amber-100 border-amber-300/40'
-                    : 'bg-white/15 text-blue-50 border-white/25'
+                    : 'bg-[#05050A]/45 text-zinc-100 border-white/25'
               }`}
             >
               {accessGranted ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
               ) : accessState === 'PENDING' || phase === 'polling' ? (
                 <Clock className="w-3.5 h-3.5 text-amber-300 animate-pulse shrink-0" />
               ) : (
-                <Lock className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
               )}
               <span>
                 {firebaseUser
@@ -369,7 +369,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-white">
               {accessGranted ? 'Global Music Distribution Studio' : 'Music Distribution Access'}
             </h1>
-            <p className="text-xs sm:text-sm text-blue-100/85 leading-relaxed">
+            <p className="text-xs sm:text-sm text-zinc-200/90 leading-relaxed">
               {accessGranted
                 ? 'Prepare releases from your uploaded Zedvevo songs, upload cover art, pick target streaming stores, and track submission status directly inside Zedvevo.'
                 : 'Unlock permanent access to Zedvevo Music Distribution and deliver your releases to Spotify, Apple Music, Boomplay, Audiomack, YouTube Music, TikTok, and more — all inside the app.'}
@@ -377,16 +377,16 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           </div>
 
           {/* Right Highlight Badge */}
-          <div className="w-full lg:w-72 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-md p-5 space-y-2.5 shrink-0">
+          <div className="w-full lg:w-72 rounded-2xl bg-[#05050A]/55 border border-white/20 backdrop-blur-md p-5 space-y-2.5 shrink-0">
             {accessGranted ? (
               <>
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-200">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#C8F900]">
                   <InfinityIcon className="w-4 h-4" /> {isAdminFree ? 'Admin Free Access' : 'Permanent Access'}
                 </div>
                 <p className="font-display text-xl font-extrabold text-white">
                   {isAdminFree ? 'FREE (K0 Admin)' : 'Active Forever'}
                 </p>
-                <p className="text-[11px] text-blue-100/80 leading-relaxed">
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
                   {isAdminFree
                     ? 'Full in-app Distribution Studio unlocked automatically for your administrator account.'
                     : 'Bound permanently to your Zedvevo artist account across logins and devices.'}
@@ -398,29 +398,29 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       .getElementById('zedvevo-distribution-studio')
                       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                   }}
-                  className="w-full mt-1 px-4 py-2.5 rounded-xl bg-white text-[#071B3A] hover:bg-blue-50 text-xs font-extrabold transition-colors"
+                  className="w-full mt-1 px-4 py-2.5 rounded-full bg-[#C8F900] text-[#05050A] hover:bg-[#D4FF26] text-xs font-extrabold transition-colors"
                 >
                   Open Studio Below
                 </button>
               </>
             ) : (
               <>
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-blue-100">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-300">
                   One-Time Access Fee
                 </p>
                 <div className="flex items-baseline gap-2">
                   <span className="font-display text-4xl font-extrabold text-white tabular-nums">
                     K{feeZmw}
                   </span>
-                  <span className="text-xs font-bold text-blue-100/80 uppercase">
+                  <span className="text-xs font-bold text-zinc-300 uppercase">
                     {feeZmw <= 0 ? 'ZMW · Free' : 'ZMW · Once'}
                   </span>
                 </div>
-                <p className="text-[11px] font-bold text-emerald-200">
+                <p className="text-[11px] font-bold text-[#C8F900]">
                   {feeZmw <= 0 ? 'FREE PERMANENT ACCESS' : `K${feeZmw} ONE-TIME PAYMENT`}
                 </p>
                 {!isZm && feeZmw > 0 && (
-                  <p className="text-[11px] font-semibold text-blue-100 tabular-nums">
+                  <p className="text-[11px] font-semibold text-zinc-300 tabular-nums">
                     Approx. {formatZmwWithLocal(feeZmw, selectedCountry)}
                   </p>
                 )}
@@ -434,10 +434,10 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       {!firebaseUser && (
         <section className="ios-card p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="space-y-1.5 max-w-xl">
-            <h2 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Lock className="w-5 h-5 text-[#236BCE]" /> Sign in to check or unlock your access
+            <h2 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+              <Lock className="w-5 h-5 text-[#C8F900]" /> Sign in to check or unlock your access
             </h2>
-            <p className="text-xs sm:text-sm text-[#5A6B82] leading-relaxed">
+            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
               Your Music Distribution Studio access stays tied securely to your Zedvevo artist account across every device.
             </p>
           </div>
@@ -445,14 +445,14 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-extrabold transition-colors"
+              className="px-5 py-2.5 rounded-full zed-btn-gold text-xs font-extrabold transition-colors"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => openAuthModal('register')}
-              className="px-5 py-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-extrabold transition-colors"
+              className="px-5 py-2.5 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-extrabold transition-colors"
             >
               Create Artist Account
             </button>
@@ -463,22 +463,22 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       {/* Loading / Error State */}
       {firebaseUser && loading && !statusData && (
         <div className="ios-card p-10 text-center space-y-3">
-          <RefreshCw className="w-6 h-6 text-[#236BCE] animate-spin mx-auto" />
-          <p className="text-xs sm:text-sm font-semibold text-[#5A6B82]">
+          <RefreshCw className="w-6 h-6 text-[#C8F900] animate-spin mx-auto" />
+          <p className="text-xs sm:text-sm font-semibold text-zinc-400">
             Verifying your distribution access...
           </p>
         </div>
       )}
 
       {loadError && (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-center justify-between gap-3">
+        <div className="rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
           <span className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" /> {loadError}
           </span>
           <button
             type="button"
             onClick={() => void loadStatus()}
-            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold shrink-0"
+            className="px-3 py-1.5 rounded-full bg-rose-500 text-white text-xs font-bold shrink-0"
           >
             Retry
           </button>
@@ -499,30 +499,30 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           <div className="lg:col-span-3 ios-card p-6 sm:p-8 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-extrabold text-[#071B3A]">
+                <h2 className="font-display text-lg font-extrabold text-white">
                   {feeZmw <= 0 ? 'Unlock Free Distribution Access' : `Pay K${feeZmw} with Lipila`}
                 </h2>
-                <p className="text-xs text-[#5A6B82] mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Verified server-side before unlocking the in-app Distribution Studio.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold">
                 <ShieldCheck className="w-3.5 h-3.5" /> Secure Verification
               </span>
             </div>
 
             {phase === 'polling' ? (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 space-y-4">
+              <div className="rounded-2xl border border-amber-400/35 bg-amber-500/15 p-5 space-y-4">
                 <div className="flex items-start gap-3">
-                  <RefreshCw className="w-5 h-5 text-amber-600 animate-spin mt-0.5 shrink-0" />
+                  <RefreshCw className="w-5 h-5 text-amber-300 animate-spin mt-0.5 shrink-0" />
                   <div className="space-y-1 min-w-0">
-                    <p className="text-sm font-extrabold text-amber-900">
+                    <p className="text-sm font-extrabold text-amber-200">
                       PAYMENT PROCESSING — PLEASE WAIT
                     </p>
-                    <p className="text-xs text-amber-800 leading-relaxed">
+                    <p className="text-xs text-amber-100/90 leading-relaxed">
                       {instructions || `Complete your K${feeZmw} payment prompt. We verify your payment directly with Lipila before unlocking access.`}
                     </p>
-                    <p className="text-[11px] font-mono text-amber-900/75 break-all pt-1">
+                    <p className="text-[11px] font-mono text-amber-200/80 break-all pt-1">
                       Ref: {activeRef} · Checking automatically ({elapsedSec}s)
                     </p>
                   </div>
@@ -533,7 +533,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     href={checkoutUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-extrabold transition-colors"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full zed-btn-gold text-xs font-extrabold transition-colors"
                   >
                     <CreditCard className="w-4 h-4 shrink-0" />
                     <span>Complete Secure Card Verification</span>
@@ -541,7 +541,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 )}
 
                 {paymentMessage && (
-                  <p className="text-xs text-amber-900 bg-white border border-amber-200 rounded-xl px-3 py-2">
+                  <p className="text-xs text-amber-100 bg-[#0B0B12] border border-amber-400/30 rounded-xl px-3 py-2">
                     {paymentMessage}
                   </p>
                 )}
@@ -551,7 +551,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     type="button"
                     disabled={manualChecking}
                     onClick={() => void verifyReferenceNow(activeRef, true)}
-                    className="px-4 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-60"
+                    className="px-4 py-2.5 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-2 disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${manualChecking ? 'animate-spin' : ''}`} />
                     Verify Payment Status
@@ -562,7 +562,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       setPhase('idle');
                       setPaymentMessage('');
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-semibold"
+                    className="px-4 py-2.5 rounded-full bg-[#151520] border border-white/15 text-white text-xs font-semibold"
                   >
                     Start New Attempt
                   </button>
@@ -573,21 +573,21 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 {feeZmw > 0 && (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                      <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                         Country &amp; Currency
                       </label>
-                      <div className="flex items-center gap-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5">
-                        <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                      <div className="flex items-center gap-2 rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5">
+                        <Globe className="w-4 h-4 text-[#C8F900] shrink-0" />
                         <select
                           value={selectedCountry.code}
                           onChange={(e) => {
                             const next = findCountryInfo(e.target.value);
                             setCountryCode(next.code);
                           }}
-                          className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
+                          className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none"
                         >
                           {AFRICAN_AND_GLOBAL_COUNTRIES.map((c) => (
-                            <option key={c.code} value={c.code}>
+                            <option key={c.code} value={c.code} className="bg-[#151520] text-white">
                               {c.name} ({c.currency})
                             </option>
                           ))}
@@ -599,10 +599,10 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       <button
                         type="button"
                         onClick={() => setPayMode('mobile_money')}
-                        className={`px-3 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
+                        className={`px-3 py-2.5 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
                           payMode === 'mobile_money'
-                            ? 'bg-[#071B3A] border-[#071B3A] text-white'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A]'
+                            ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                            : 'bg-[#151520] border-white/15 text-zinc-300 hover:text-white'
                         }`}
                       >
                         <Smartphone className="w-4 h-4" /> Mobile Money
@@ -610,10 +610,10 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       <button
                         type="button"
                         onClick={() => setPayMode('card')}
-                        className={`px-3 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
+                        className={`px-3 py-2.5 rounded-full text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
                           payMode === 'card'
-                            ? 'bg-[#071B3A] border-[#071B3A] text-white'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A]'
+                            ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                            : 'bg-[#151520] border-white/15 text-zinc-300 hover:text-white'
                         }`}
                       >
                         <CreditCard className="w-4 h-4" /> Visa / Mastercard
@@ -630,20 +630,20 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                               onClick={() => setNetwork(net.name)}
                               className={`p-3 rounded-xl border text-left transition-all ${
                                 network === net.name
-                                  ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                                  : 'bg-[#F8FAFD] border-[#DCE6F2] text-[#5A6B82] hover:border-[#236BCE]/50'
+                                  ? 'bg-[#C8F900]/15 border-[#C8F900] text-white'
+                                  : 'bg-[#151520] border-white/15 text-zinc-400 hover:border-white/30'
                               }`}
                             >
-                              <p className="text-xs font-extrabold">
+                              <p className="text-xs font-extrabold text-white">
                                 {net.name.replace(' Mobile Money', '').replace(' Money', '')}
                               </p>
-                              <p className="text-[10px] mt-0.5">{net.hint}</p>
+                              <p className="text-[10px] mt-0.5 text-zinc-400">{net.hint}</p>
                             </button>
                           ))}
                         </div>
 
                         <div>
-                          <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                          <label className="block text-xs font-bold text-zinc-200 mb-1.5">
                             Mobile Money Phone Number
                           </label>
                           <input
@@ -657,10 +657,10 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                               if (detected) setNetwork(detected);
                             }}
                             placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                            className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-3 text-sm text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                           />
                           {detectZambianNetwork(phoneNumber) && (
-                            <p className="text-[11px] text-[#236BCE] mt-1 font-semibold">
+                            <p className="text-[11px] text-[#C8F900] mt-1 font-semibold">
                               Detected network: {detectZambianNetwork(phoneNumber)}
                             </p>
                           )}
@@ -669,45 +669,45 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-bold text-[#071B3A] mb-1">Full Name</label>
+                          <label className="block text-xs font-bold text-zinc-200 mb-1">Full Name</label>
                           <input
                             type="text"
                             required
                             value={customerName}
                             onChange={(e) => setCustomerName(e.target.value)}
                             placeholder="Artist or legal name"
-                            className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-[#071B3A] mb-1">Billing Email</label>
+                          <label className="block text-xs font-bold text-zinc-200 mb-1">Billing Email</label>
                           <input
                             type="email"
                             required
                             value={customerEmail}
                             onChange={(e) => setCustomerEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-[#071B3A] mb-1">Phone (optional)</label>
+                          <label className="block text-xs font-bold text-zinc-200 mb-1">Phone (optional)</label>
                           <input
                             type="tel"
                             value={phoneNumber}
                             onChange={(e) => setPhoneNumber(e.target.value)}
                             placeholder="+260..."
-                            className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-[#071B3A] mb-1">City (optional)</label>
+                          <label className="block text-xs font-bold text-zinc-200 mb-1">City (optional)</label>
                           <input
                             type="text"
                             value={city}
                             onChange={(e) => setCity(e.target.value)}
                             placeholder="Lusaka"
-                            className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                           />
                         </div>
                       </div>
@@ -716,7 +716,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 )}
 
                 {paymentMessage && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
+                  <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200 flex items-start gap-2">
                     <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{paymentMessage}</span>
                   </div>
@@ -725,7 +725,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 <button
                   type="submit"
                   disabled={phase === 'initiating'}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                  className="w-full py-3.5 px-5 rounded-full zed-btn-gold font-extrabold text-sm tracking-wide flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                 >
                   {phase === 'initiating' ? (
                     <>
@@ -743,7 +743,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   )}
                 </button>
 
-                <p className="text-[11px] text-center text-[#5A6B82]">
+                <p className="text-[11px] text-center text-zinc-400">
                   {feeZmw <= 0
                     ? 'Unlocking opens the full in-app Distribution Studio immediately inside Zedvevo.'
                     : `Access unlocks right inside this page immediately after server-side confirmation of ZMW ${feeZmw}.00.`}
@@ -754,20 +754,20 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
 
           <aside className="lg:col-span-2 space-y-5">
             <div className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Music2 className="w-4 h-4 text-[#236BCE]" /> How It Works
+              <h3 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+                <Music2 className="w-4 h-4 text-[#C8F900]" /> How It Works
               </h3>
-              <ul className="space-y-2.5 text-xs text-[#5A6B82] leading-relaxed">
+              <ul className="space-y-2.5 text-xs text-zinc-400 leading-relaxed">
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-[#C8F900] shrink-0 mt-0.5" />
                   <span>Unlock permanent access once on your Zedvevo artist account.</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-[#C8F900] shrink-0 mt-0.5" />
                   <span>The full Distribution Studio opens directly right here — no redirects to external websites.</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-[#C8F900] shrink-0 mt-0.5" />
                   <span>Submit releases, select streaming stores, export CSV/JSON sheets, and track review status inside the app.</span>
                 </li>
               </ul>
@@ -777,13 +777,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
               <button
                 type="button"
                 onClick={() => setShowTerms((v) => !v)}
-                className="w-full flex items-center justify-between text-left text-xs font-extrabold text-[#071B3A]"
+                className="w-full flex items-center justify-between text-left text-xs font-extrabold text-white"
               >
                 <span>Terms &amp; Conditions</span>
-                <span className="text-[#236BCE]">{showTerms ? 'Hide' : 'Read'}</span>
+                <span className="text-[#C8F900]">{showTerms ? 'Hide' : 'Read'}</span>
               </button>
               {showTerms && (
-                <div className="text-[11px] text-[#5A6B82] leading-relaxed space-y-2 pt-2 border-t border-[#EDF3FC]">
+                <div className="text-[11px] text-zinc-400 leading-relaxed space-y-2 pt-2 border-t border-white/10">
                   <p>
                     The K{feeZmw} ZMW fee is a once-off access fee charged by Zedvevo to permanently unlock the in-app Music Distribution Studio on your authenticated artist account.
                   </p>
@@ -792,13 +792,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   </p>
                 </div>
               )}
-              <div className="border-t border-[#EDF3FC] pt-3 flex items-start gap-2.5 text-xs text-[#5A6B82]">
-                <Mail className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+              <div className="border-t border-white/10 pt-3 flex items-start gap-2.5 text-xs text-zinc-400">
+                <Mail className="w-4 h-4 text-[#C8F900] shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-[#071B3A]">Payment Support</p>
+                  <p className="font-bold text-white">Payment Support</p>
                   <p className="text-[11px] mt-0.5">
                     Need help? Email{' '}
-                    <a href="mailto:support@zedvevo.xyz" className="text-[#236BCE] underline">
+                    <a href="mailto:support@zedvevo.xyz" className="text-[#C8F900] underline">
                       support@zedvevo.xyz
                     </a>{' '}
                     with your Lipila transaction reference.
@@ -814,20 +814,20 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       {firebaseUser && transactions.length > 0 && (
         <section className="ios-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Receipt className="w-4 h-4 text-[#236BCE]" /> Your Distribution Payment History ({transactions.length})
+            <h3 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-[#C8F900]" /> Your Distribution Payment History ({transactions.length})
             </h3>
             <button
               type="button"
               onClick={() => setActiveTab('artist_dashboard')}
-              className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] transition-colors"
+              className="text-xs font-bold text-[#C8F900] hover:text-[#D4FF26] transition-colors"
             >
               Open Artist Studio
             </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-[11px] uppercase tracking-wider text-[#5A6B82] border-b border-[#DCE6F2]">
+              <thead className="text-[11px] uppercase tracking-wider text-zinc-400 border-b border-white/10">
                 <tr>
                   <th className="py-2.5 pr-4">Reference</th>
                   <th className="py-2.5 pr-4">Amount</th>
@@ -837,34 +837,34 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   <th className="py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF3FC]">
+              <tbody className="divide-y divide-white/10">
                 {transactions.map((tx) => (
                   <tr key={tx.paymentReference}>
-                    <td className="py-3 pr-4 font-mono text-[11px] text-[#142238] whitespace-nowrap">
+                    <td className="py-3 pr-4 font-mono text-[11px] text-zinc-200 whitespace-nowrap">
                       {tx.paymentReference}
                     </td>
-                    <td className="py-3 pr-4 font-bold text-[#071B3A] whitespace-nowrap tabular-nums">
+                    <td className="py-3 pr-4 font-bold text-white whitespace-nowrap tabular-nums">
                       K{tx.amount} {tx.currency}
                     </td>
-                    <td className="py-3 pr-4 text-[#5A6B82] whitespace-nowrap">{tx.paymentMethod}</td>
+                    <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">{tx.paymentMethod}</td>
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${statusBadgeStyle(tx.status)}`}>
                         {tx.status}
                       </span>
                     </td>
-                    <td className="py-3 pr-4 text-[#5A6B82] whitespace-nowrap">{formatDate(tx.verifiedAt || tx.createdAt)}</td>
+                    <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap">{formatDate(tx.verifiedAt || tx.createdAt)}</td>
                     <td className="py-3 text-right whitespace-nowrap">
                       {tx.status !== 'paid' && !accessGranted ? (
                         <button
                           type="button"
                           disabled={manualChecking}
                           onClick={() => void verifyReferenceNow(tx.paymentReference, true)}
-                          className="px-2.5 py-1 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#236BCE] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="px-2.5 py-1 rounded-full bg-[#C8F900]/15 hover:bg-[#C8F900]/25 text-[#C8F900] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <RefreshCw className={`w-3 h-3 ${manualChecking ? 'animate-spin' : ''}`} /> Verify
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#8B9BB2]">—</span>
+                        <span className="text-[11px] text-zinc-500">—</span>
                       )}
                     </td>
                   </tr>

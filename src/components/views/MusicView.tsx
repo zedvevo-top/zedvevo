@@ -23,6 +23,7 @@ import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { formatLikesMetric, formatViewsMetric } from '../../utils/formatMetrics';
+import { formatReleasedAgo } from '../../utils/relativeTime';
 
 interface MusicViewProps {
   setActiveTab: (tab: string) => void;
@@ -54,6 +55,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     currentTrack,
     isPlaying,
     togglePlay,
+    setPlayerMode,
     likeTrack,
     toggleLikeItem,
     likedTrackIds,
@@ -263,10 +265,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2.5">
-            <Disc className="w-7 h-7 text-[#236BCE]" /> Zedvevo Music
+          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-white flex items-center gap-2.5">
+            <Disc className="w-7 h-7 text-[#C8F900]" /> Zedvevo Music
           </h2>
-          <p className="text-sm text-[#5A6B82] mt-1">
+          <p className="text-sm text-zinc-400 mt-1">
             Stream branded artist releases, browse albums, build playlists, and download official MP3s.
           </p>
         </div>
@@ -275,18 +277,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
           <button
             type="button"
             onClick={() => (firebaseUser ? setActiveTab('upload') : openAuthModal('register'))}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 transition-colors"
+            className="zed-btn-icon font-extrabold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 transition-all"
           >
-            <Upload className="w-3.5 h-3.5" />{' '}
+            <Upload className="w-3.5 h-3.5 text-[#FDE047]" />{' '}
             {isAdmin || songFeeZmw <= 0 ? 'Upload Song (Free)' : `Upload Song (K${songFeeZmw} Mobile Money)`}
           </button>
         </div>
       </div>
 
       {actionMsg && (
-        <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
+        <div className="bg-[#151524] border border-[#C8F900]/35 text-white rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
           <span>{actionMsg}</span>
-          <button type="button" onClick={() => setActionMsg('')} className="text-[#236BCE] font-bold">
+          <button type="button" onClick={() => setActionMsg('')} className="text-[#C8F900] font-bold">
             Dismiss
           </button>
         </div>
@@ -313,10 +315,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
               if (tab.id !== 'albums' && onClearSelectedAlbum) onClearSelectedAlbum();
               if (tab.id !== 'playlists' && onClearSelectedPlaylist) onClearSelectedPlaylist();
             }}
-            className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
+            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
               activeSubTab === tab.id
-                ? 'bg-[#071B3A] text-white'
-                : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                ? 'zed-btn-icon text-white'
+                : 'bg-[#151520] text-zinc-300 hover:text-white border border-white/10'
             }`}
           >
             {tab.label}
@@ -332,12 +334,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
           <button
             type="button"
             onClick={() => onClearSelectedAlbum && onClearSelectedAlbum()}
-            className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] inline-flex items-center gap-1.5"
+            className="text-xs font-bold text-[#C8F900] hover:text-white inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="w-4 h-4" /> Back to All Albums
           </button>
 
-          <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-[28px] p-6 md:p-8 flex flex-col sm:flex-row items-center sm:items-end gap-6 shadow-xl">
+          <div className="bg-gradient-to-br from-[#140E26] via-[#261144] to-[#4C1D95] border border-white/12 text-white rounded-[28px] p-6 md:p-8 flex flex-col sm:flex-row items-center sm:items-end gap-6 shadow-2xl">
             <SmartImage
               src={selectedAlbum.coverUrl}
               mobileSrc={selectedAlbum.mobileThumbnailUrl}
@@ -349,38 +351,38 @@ export const MusicView: React.FC<MusicViewProps> = ({
               className="w-40 h-40 md:w-48 md:h-48 rounded-2xl object-cover shadow-2xl ring-2 ring-white/20"
             />
             <div className="text-center sm:text-left space-y-2 flex-1">
-              <span className="text-xs font-bold text-[#8FB8FF]">
+              <span className="text-xs font-bold text-[#F0ABFC]">
                 {selectedAlbum.albumType || 'Album'} · {selectedAlbum.genre}
               </span>
               <h3 className="font-display text-2xl md:text-4xl font-extrabold">{selectedAlbum.title}</h3>
               <button
                 type="button"
                 onClick={() => onSelectArtist(selectedAlbum.artistId)}
-                className="text-sm font-semibold text-blue-100 hover:underline"
+                className="text-sm font-semibold text-zinc-200 hover:text-[#C8F900] hover:underline"
               >
                 {selectedAlbum.artistName}
               </button>
-              <p className="text-xs text-blue-200/80 tabular-nums">
-                Released {selectedAlbum.releaseDate} · {selectedAlbumTracks.length} {selectedAlbumTracks.length === 1 ? 'track' : 'tracks'}
+              <p className="text-xs text-zinc-300 tabular-nums">
+                {formatReleasedAgo(selectedAlbum.createdAt, selectedAlbum.releaseDate)} · {selectedAlbumTracks.length} {selectedAlbumTracks.length === 1 ? 'track' : 'tracks'}
                 {' · '}{formatViewsMetric(selectedAlbum.plays ?? selectedAlbumTracks.reduce((sum, tr) => sum + (Number(tr.plays) || 0), 0))}
                 {' · '}{formatLikesMetric(selectedAlbum.likes ?? 0)}
               </p>
               {(selectedAlbum.featuredArtists || selectedAlbum.producerCredits) && (
-                <p className="text-xs text-blue-200/90 max-w-xl">
+                <p className="text-xs text-zinc-300 max-w-xl">
                   {selectedAlbum.featuredArtists && <span>Feat. {selectedAlbum.featuredArtists}</span>}
                   {selectedAlbum.featuredArtists && selectedAlbum.producerCredits && <span> · </span>}
                   {selectedAlbum.producerCredits && <span>Prod. {selectedAlbum.producerCredits}</span>}
                 </p>
               )}
               {selectedAlbum.description && (
-                <p className="text-xs text-blue-100/90 max-w-xl">{selectedAlbum.description}</p>
+                <p className="text-xs text-zinc-200 max-w-xl">{selectedAlbum.description}</p>
               )}
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
                 {selectedAlbumTracks.length > 0 && (
                   <button
                     type="button"
                     onClick={() => playTrack(selectedAlbumTracks[0], selectedAlbumTracks)}
-                    className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
+                    className="zed-btn-gold font-extrabold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-2"
                   >
                     <Play className="w-4 h-4 fill-current" /> Play All ({selectedAlbumTracks.length})
                   </button>
@@ -396,11 +398,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   }
                   className={`px-4 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors ${
                     likedAlbumIds.has(selectedAlbum.id)
-                      ? 'bg-white text-[#071B3A] border-white'
+                      ? 'bg-white text-[#05050A] border-white'
                       : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
                   }`}
                 >
-                  <Heart className={`w-4 h-4 ${likedAlbumIds.has(selectedAlbum.id) ? 'fill-current text-[#236BCE]' : ''}`} />
+                  <Heart className={`w-4 h-4 ${likedAlbumIds.has(selectedAlbum.id) ? 'fill-current text-[#D946EF]' : ''}`} />
                   {likedAlbumIds.has(selectedAlbum.id) ? 'Liked Album' : 'Like Album'}
                 </button>
                 <button
@@ -415,25 +417,35 @@ export const MusicView: React.FC<MusicViewProps> = ({
           </div>
 
           {selectedAlbumTracks.length === 0 ? (
-            <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
+            <div className="ios-card p-8 text-center text-xs text-zinc-400">
               No tracks attached to this album yet.
             </div>
           ) : (
             <div className="space-y-2">
               {selectedAlbumTracks.map((t, i) => {
                 const isTrackActive = currentTrack?.id === t.id;
+                const handleAlbumSongClick = () => {
+                  if (isTrackActive) {
+                    setPlayerMode('expanded');
+                    if (!isPlaying) togglePlay();
+                  } else {
+                    playTrack(t, selectedAlbumTracks);
+                  }
+                };
                 return (
                   <div
                     key={t.id}
-                    className="ios-card p-3.5 flex items-center justify-between gap-3"
+                    className={`ios-card p-3.5 flex items-center justify-between gap-3 ${
+                      isTrackActive ? 'ring-2 ring-[#C8F900]/70' : ''
+                    }`}
                   >
                     <button
                       type="button"
-                      onClick={() => (isTrackActive ? togglePlay() : playTrack(t, selectedAlbumTracks))}
+                      onClick={handleAlbumSongClick}
                       className="flex items-center gap-3 flex-1 min-w-0 text-left"
                     >
-                      <span className="w-6 text-xs font-bold text-[#5A6B82] tabular-nums">{i + 1}</span>
-                      <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
+                      <span className="w-6 text-xs font-bold text-zinc-400 tabular-nums">{i + 1}</span>
+                      <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-[#181826]">
                         <SmartImage
                           src={t.coverUrl || t.originalCoverUrl}
                           mobileSrc={t.mobileThumbnailUrl}
@@ -445,23 +457,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           className="w-full h-full object-cover"
                         />
                         {isTrackActive && (
-                          <span className="absolute inset-0 bg-[#071B3A]/55 flex items-center justify-center text-white">
+                          <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-[#C8F900]">
                             {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
                           </span>
                         )}
                       </div>
                       <div className="min-w-0">
-                        <h4 className="font-bold text-sm text-[#071B3A] truncate">{t.title}</h4>
-                        <p className="text-xs text-[#5A6B82] truncate tabular-nums">
+                        <h4 className="font-bold text-sm text-white truncate">{t.title}</h4>
+                        <p className="text-xs text-zinc-400 truncate tabular-nums">
                           {t.artistName} · {formatViewsMetric(t.plays)} · {formatLikesMetric(t.likes)}
                         </p>
                       </div>
                     </button>
-                    <span className="text-xs text-[#5A6B82] tabular-nums hidden sm:inline">{t.duration}</span>
+                    <span className="text-xs text-zinc-400 tabular-nums hidden sm:inline">{t.duration}</span>
                     <button
                       type="button"
                       onClick={() => void handleShareTrack(t)}
-                      className="p-2 rounded-xl text-[#5A6B82] hover:text-[#236BCE] hover:bg-[#F5F7FA]"
+                      className="p-2 rounded-xl text-zinc-400 hover:text-[#C8F900] hover:bg-white/10"
                       title="Share Song"
                     >
                       <Share2 className="w-4 h-4" />
@@ -469,7 +481,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDownloadClick(t)}
-                      className="p-2 rounded-xl text-[#5A6B82] hover:text-[#071B3A] hover:bg-[#F5F7FA]"
+                      className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10"
                       title="Download Branded MP3"
                     >
                       <Download className="w-4 h-4" />
@@ -483,8 +495,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
       ) : activeSubTab === 'albums' ? (
         albums.length === 0 ? (
           <div className="ios-card p-10 text-center space-y-2">
-            <p className="text-base font-bold text-[#071B3A]">No albums published yet</p>
-            <p className="text-xs text-[#5A6B82]">Artists can create and publish albums in the Artist &amp; Creator Studio.</p>
+            <p className="text-base font-bold text-white">No albums published yet</p>
+            <p className="text-xs text-zinc-400">Artists can create and publish albums in the Artist &amp; Creator Studio.</p>
           </div>
         ) : (
           <div className="space-y-5">
@@ -501,7 +513,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       onClick={() => onSelectAlbum && onSelectAlbum(album.id)}
                       className="text-left block w-full"
                     >
-                      <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 cursor-pointer">
+                      <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#181826] mb-2.5 cursor-pointer">
                         <SmartImage
                           src={album.coverUrl}
                           mobileSrc={album.mobileThumbnailUrl}
@@ -514,10 +526,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         />
                         <ZedvevoWatermark position="top-left" size="xs" />
                       </div>
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">{album.artistName}</p>
-                      <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums">
-                        {album.trackIds.length} songs · {album.releaseDate}
+                      <h4 className="font-bold text-sm text-white truncate">{album.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">{album.artistName}</p>
+                      <p className="text-[11px] text-zinc-400 mt-1 tabular-nums">
+                        {album.trackIds.length} songs · {formatReleasedAgo(album.createdAt, album.releaseDate) || album.releaseDate}
                       </p>
                     </button>
                     <div className="flex items-center gap-1.5 mt-2.5">
@@ -531,9 +543,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             playTrack(albumTracks[0], albumTracks);
                           }
                         }}
-                        className="flex-1 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                        className="flex-1 py-2 rounded-xl zed-btn-icon text-xs font-extrabold flex items-center justify-center gap-1.5"
                       >
-                        <Play className="w-3.5 h-3.5 fill-current" /> Play
+                        <Play className="w-3.5 h-3.5 fill-current text-[#FDE047]" /> Play
                       </button>
                       <button
                         type="button"
@@ -546,7 +558,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           })
                         }
                         className={`p-2 rounded-xl transition-colors ${
-                          albumLiked ? 'bg-[#EDF3FC] text-[#236BCE]' : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                          albumLiked ? 'bg-[#D946EF]/20 text-[#F0ABFC]' : 'bg-[#181826] text-zinc-400 hover:text-white'
                         }`}
                       >
                         <Heart className={`w-4 h-4 ${albumLiked ? 'fill-current' : ''}`} />
@@ -556,7 +568,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         aria-label="Share album"
                         title="Share Album Link"
                         onClick={() => void handleShareAlbum(album)}
-                        className="p-2 rounded-xl bg-[#F5F7FA] text-[#5A6B82] hover:text-[#236BCE] transition-colors"
+                        className="p-2 rounded-xl bg-[#181826] text-zinc-400 hover:text-[#C8F900] transition-colors"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -571,8 +583,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
       ) : activeSubTab === 'playlists' ? (
         allAvailablePlaylists.length === 0 ? (
           <div className="ios-card p-10 text-center space-y-2">
-            <p className="text-base font-bold text-[#071B3A]">No playlists created yet</p>
-            <p className="text-xs text-[#5A6B82]">Tap the "+" playlist icon on any song or visit Library to build playlists.</p>
+            <p className="text-base font-bold text-white">No playlists created yet</p>
+            <p className="text-xs text-zinc-400">Tap the "+" playlist icon on any song or visit Library to build playlists.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -584,7 +596,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   key={pl.id}
                   id={`playlist-card-${pl.id}`}
                   className={`ios-card p-4 card-3d space-y-3 transition-all ${
-                    isHighlighted ? 'ring-2 ring-[#236BCE]' : ''
+                    isHighlighted ? 'ring-2 ring-[#C8F900]' : ''
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -598,13 +610,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         className="w-14 h-14 rounded-2xl object-cover shrink-0"
                       />
                     ) : (
-                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center shrink-0">
+                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#9333EA] to-[#D946EF] text-white flex items-center justify-center shrink-0">
                         <ListMusic className="w-6 h-6" />
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{pl.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">
+                      <h4 className="font-bold text-sm text-white truncate">{pl.title}</h4>
+                      <p className="text-xs text-zinc-400 truncate">
                         By {pl.ownerName} · {pl.trackIds.length} songs
                       </p>
                     </div>
@@ -614,7 +626,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         aria-label="Share playlist"
                         title="Share Playlist Link"
                         onClick={() => void handleSharePlaylist(pl)}
-                        className="w-9 h-9 rounded-full bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#5A6B82] hover:text-[#236BCE] flex items-center justify-center shrink-0"
+                        className="w-9 h-9 rounded-full bg-[#181826] hover:bg-white/15 text-zinc-400 hover:text-[#C8F900] flex items-center justify-center shrink-0"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -623,7 +635,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       type="button"
                       disabled={plTracks.length === 0}
                       onClick={() => plTracks.length > 0 && playTrack(plTracks[0], plTracks)}
-                      className="w-10 h-10 rounded-full bg-[#071B3A] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
+                      className="w-10 h-10 rounded-full zed-btn-icon ring-1 ring-[#FACC15]/70 text-[#FDE047] flex items-center justify-center disabled:opacity-40 shrink-0"
                     >
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </button>
@@ -633,10 +645,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       key={pt.id}
                       type="button"
                       onClick={() => playTrack(pt, plTracks)}
-                      className="w-full text-left flex items-center justify-between text-xs py-1 border-t border-[#F5F7FA] text-[#142238] hover:text-[#236BCE]"
+                      className="w-full text-left flex items-center justify-between text-xs py-1.5 border-t border-white/10 text-zinc-200 hover:text-[#C8F900]"
                     >
                       <span className="truncate">{pt.title} — {pt.artistName}</span>
-                      <span className="text-[#5A6B82] tabular-nums shrink-0 ml-2">{pt.duration}</span>
+                      <span className="text-zinc-400 tabular-nums shrink-0 ml-2">{pt.duration}</span>
                     </button>
                   ))}
                 </div>
@@ -654,10 +666,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   key={genre}
                   type="button"
                   onClick={() => setSelectedGenre(genre)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                     selectedGenre === genre
-                      ? 'bg-[#236BCE] text-white'
-                      : 'bg-white text-[#5A6B82] border border-[#DCE6F2] hover:text-[#071B3A]'
+                      ? 'zed-btn-icon text-white font-bold'
+                      : 'bg-[#151520] text-zinc-300 border border-white/10 hover:text-white'
                   }`}
                 >
                   {genre}
@@ -672,24 +684,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
                 {[0, 1, 2, 3, 4, 5].map((i) => (
                   <div key={i} className="ios-card p-4 flex items-center gap-3">
-                    <div className="w-16 h-16 rounded-2xl bg-[#DCE6F2] shrink-0" />
+                    <div className="w-16 h-16 rounded-2xl ios-skeleton shrink-0" />
                     <div className="flex-1 space-y-2">
-                      <div className="h-4 w-3/4 rounded bg-[#DCE6F2]" />
-                      <div className="h-3 w-1/2 rounded bg-[#E9EFF7]" />
+                      <div className="h-4 w-3/4 rounded ios-skeleton" />
+                      <div className="h-3 w-1/2 rounded ios-skeleton" />
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
             <div className="ios-card p-10 text-center space-y-3">
-              <p className="text-base font-bold text-[#071B3A]">
+              <p className="text-base font-bold text-white">
                 {activeSubTab === 'favourites'
                   ? 'No favourite tracks yet'
                   : activeSubTab === 'recent'
                     ? 'No recently played songs yet'
                     : 'No songs published yet'}
               </p>
-              <p className="text-xs text-[#5A6B82] max-w-md mx-auto">
+              <p className="text-xs text-zinc-400 max-w-md mx-auto">
                 {activeSubTab === 'favourites'
                   ? 'Tap the heart icon on any song to save it to your Favourites.'
                   : activeSubTab === 'recent'
@@ -705,17 +717,25 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 const isTrackActive = currentTrack?.id === track.id;
                 const dlPct = downloadProgress[track.id];
                 const canDownload = track.downloadPermitted !== false;
+                const handleTrackCardClick = () => {
+                  if (isTrackActive) {
+                    setPlayerMode('expanded');
+                    if (!isPlaying) togglePlay();
+                  } else {
+                    playTrack(track, list);
+                  }
+                };
                 return (
                   <div
                     key={track.id}
                     className={`ios-card p-3.5 card-3d flex items-center gap-3 group ${
-                      isTrackActive ? 'ring-2 ring-[#236BCE]/35' : ''
+                      isTrackActive ? 'ring-2 ring-[#C8F900]/75' : ''
                     }`}
                   >
                     <button
                       type="button"
-                      onClick={() => (isTrackActive ? togglePlay() : playTrack(track, list))}
-                      className="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 bg-[#F5F7FA]"
+                      onClick={handleTrackCardClick}
+                      className="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 bg-[#181826]"
                     >
                       <SmartImage
                         src={track.coverUrl || track.originalCoverUrl}
@@ -730,14 +750,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       />
                       <ZedvevoWatermark position="top-left" size="xs" />
                       <span
-                        className={`absolute inset-0 bg-[#071B3A]/45 flex items-center justify-center transition-opacity ${
+                        className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity ${
                           isTrackActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                         }`}
                       >
                         {isTrackActive && isPlaying ? (
-                          <Pause className="w-6 h-6 text-white fill-current" />
+                          <Pause className="w-6 h-6 text-[#C8F900] fill-current" />
                         ) : (
-                          <Play className="w-6 h-6 text-white fill-current ml-0.5" />
+                          <Play className="w-6 h-6 text-[#C8F900] fill-current ml-0.5" />
                         )}
                       </span>
                     </button>
@@ -745,38 +765,38 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <div className="flex-1 min-w-0">
                       <button
                         type="button"
-                        onClick={() => (isTrackActive ? togglePlay() : playTrack(track, list))}
-                        className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
+                        onClick={handleTrackCardClick}
+                        className="font-bold text-sm text-white hover:text-[#C8F900] truncate block w-full text-left"
                       >
                         #{idx + 1} · {track.title}
                       </button>
                       <button
                         type="button"
                         onClick={() => onSelectArtist(track.artistId)}
-                        className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate block text-left"
+                        className="text-xs text-zinc-400 hover:text-[#C8F900] truncate block text-left"
                       >
                         {track.artistName}
                         {track.featuring ? ` ft. ${track.featuring}` : ''}
                       </button>
-                      <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <p className="text-[11px] text-zinc-400 mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>{formatViewsMetric(track.plays)}</span>
                         <span>·</span>
                         <span>{formatLikesMetric(track.likes)}</span>
-                        {track.releaseDate && (
+                        {(track.createdAt || track.releaseDate) && (
                           <>
                             <span>·</span>
-                            <span>{track.releaseDate}</span>
+                            <span>{formatReleasedAgo(track.createdAt, track.releaseDate)}</span>
                           </>
                         )}
                         {(track.jingleApplied || track.jingleUrl) && (
                           <span title="Zedvevo Jingle Mix" className="inline-flex">
-                            <CheckCircle2 className="w-3 h-3 text-[#236BCE] shrink-0" />
+                            <CheckCircle2 className="w-3 h-3 text-[#C8F900] shrink-0" />
                           </span>
                         )}
                       </p>
                       {typeof dlPct === 'number' && (
-                        <div className="mt-1.5 w-full h-1 bg-[#EDF3FC] rounded-full overflow-hidden">
-                          <div className="h-full bg-[#236BCE]" style={{ width: `${dlPct}%` }} />
+                        <div className="mt-1.5 w-full h-1 bg-white/10 rounded-full overflow-hidden">
+                          <div className="h-full bg-[#C8F900]" style={{ width: `${dlPct}%` }} />
                         </div>
                       )}
                     </div>
@@ -786,8 +806,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         type="button"
                         onClick={() => void likeTrack(track.id)}
                         aria-label="Like track"
-                        className={`min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center hover:bg-[#EDF3FC] ${
-                          isLiked ? 'text-[#236BCE]' : 'text-[#5A6B82]'
+                        className={`min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center hover:bg-white/10 ${
+                          isLiked ? 'text-[#C8F900]' : 'text-zinc-400'
                         }`}
                       >
                         <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
@@ -797,7 +817,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => void handleShareTrack(track)}
                         aria-label="Share track"
                         title="Share Song Link"
-                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#236BCE]"
+                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-[#C8F900]"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -806,7 +826,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => setPlaylistModalTrack(track)}
                         aria-label="Add to playlist"
                         title="Add to Playlist"
-                        className="hidden sm:flex min-h-[38px] min-w-[36px] rounded-xl items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
+                        className="hidden sm:flex min-h-[38px] min-w-[36px] rounded-xl items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-white"
                       >
                         <ListPlus className="w-4 h-4" />
                       </button>
@@ -815,7 +835,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => setInspectTrack(track)}
                         aria-label="Lyrics & Info"
                         title="Lyrics & Related"
-                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
+                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-white"
                       >
                         <FileText className="w-4 h-4" />
                       </button>
@@ -827,8 +847,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         title={canDownload ? 'Download MP3 with Zedvevo Jingle' : 'Downloads disabled by artist'}
                         className={`min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center relative ${
                           !canDownload
-                            ? 'text-[#94A3B8] hover:bg-[#F5F7FA] cursor-not-allowed'
-                            : 'text-[#071B3A] hover:bg-[#EDF3FC]'
+                            ? 'text-zinc-600 hover:bg-white/5 cursor-not-allowed'
+                            : 'text-zinc-200 hover:bg-white/10 hover:text-[#C8F900]'
                         }`}
                       >
                         {!canDownload ? (
@@ -837,7 +857,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           <>
                             <Download className="w-4 h-4" />
                             {typeof dlPct === 'number' && (
-                              <span className="absolute -bottom-0.5 text-[8px] font-bold text-[#236BCE] tabular-nums">
+                              <span className="absolute -bottom-0.5 text-[8px] font-bold text-[#C8F900] tabular-nums">
                                 {dlPct}%
                               </span>
                             )}
@@ -856,7 +876,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       {/* Track Lyrics, Queue & Related Modal */}
       {inspectTrack && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="ios-sheet max-w-lg w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center gap-3">
               <SmartImage
@@ -869,15 +889,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 className="w-16 h-16 rounded-2xl object-cover"
               />
               <div className="min-w-0 flex-1">
-                <h3 className="font-bold text-lg text-[#071B3A] truncate">{inspectTrack.title}</h3>
-                <p className="text-xs text-[#5A6B82]">
+                <h3 className="font-bold text-lg text-white truncate">{inspectTrack.title}</h3>
+                <p className="text-xs text-zinc-400">
                   {inspectTrack.artistName} · {inspectTrack.genre} · {inspectTrack.duration}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectTrack(null)}
-                className="text-xs font-bold text-[#5A6B82] hover:text-[#071B3A]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Close
               </button>
@@ -890,9 +910,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   playTrack(inspectTrack, list);
                   setInspectTrack(null);
                 }}
-                className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="zed-btn-icon text-xs font-extrabold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
-                <Play className="w-3.5 h-3.5 fill-current" /> Play Now
+                <Play className="w-3.5 h-3.5 fill-current text-[#FDE047]" /> Play Now
               </button>
               <button
                 type="button"
@@ -901,16 +921,16 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   setActionMsg(`Added "${inspectTrack.title}" to playback queue.`);
                   setInspectTrack(null);
                 }}
-                className="bg-[#EDF3FC] text-[#071B3A] text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/15 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" /> Add to Queue
               </button>
               <button
                 type="button"
                 onClick={() => void handleShareTrack(inspectTrack)}
-                className="bg-[#F5F7FA] border border-[#DCE6F2] text-[#071B3A] text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="bg-[#181826] border border-white/10 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
-                <Share2 className="w-3.5 h-3.5 text-[#236BCE]" /> Share Song
+                <Share2 className="w-3.5 h-3.5 text-[#C8F900]" /> Share Song
               </button>
               <button
                 type="button"
@@ -918,22 +938,22 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   void handleReportTrack(inspectTrack);
                   setInspectTrack(null);
                 }}
-                className="bg-amber-50 text-amber-800 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5"
+                className="bg-amber-500/15 border border-amber-400/25 text-amber-300 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
                 <Flag className="w-3.5 h-3.5" /> Report
               </button>
             </div>
 
-            <div className="bg-[#F5F7FA] rounded-2xl p-4 space-y-1.5">
-              <h4 className="text-xs font-bold text-[#071B3A]">Lyrics &amp; Credits</h4>
-              <p className="text-xs text-[#142238] whitespace-pre-line leading-relaxed">
+            <div className="bg-[#181826] border border-white/10 rounded-2xl p-4 space-y-1.5">
+              <h4 className="text-xs font-bold text-[#C8F900]">Lyrics &amp; Credits</h4>
+              <p className="text-xs text-zinc-200 whitespace-pre-line leading-relaxed">
                 {inspectTrack.lyrics || inspectTrack.description || 'No lyrics added for this release.'}
               </p>
             </div>
 
             <div className="space-y-2">
-              <h4 className="text-xs font-bold text-[#071B3A] flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 text-[#236BCE]" /> Related Songs
+              <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 text-[#D946EF]" /> Related Songs
               </h4>
               {tracks
                 .filter(
@@ -950,12 +970,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       playTrack(rel, tracks);
                       setInspectTrack(null);
                     }}
-                    className="w-full text-left flex items-center justify-between p-2.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC]"
+                    className="w-full text-left flex items-center justify-between p-2.5 rounded-xl bg-[#181826] hover:bg-white/10"
                   >
-                    <span className="text-xs font-bold text-[#071B3A] truncate">
+                    <span className="text-xs font-bold text-white truncate">
                       {rel.title} — {rel.artistName}
                     </span>
-                    <Play className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
+                    <Play className="w-3.5 h-3.5 text-[#C8F900] shrink-0" />
                   </button>
                 ))}
             </div>
@@ -965,20 +985,20 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       {/* Add to Playlist Modal */}
       {playlistModalTrack && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className="ios-sheet max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#071B3A]">Save to Playlist</h3>
+              <h3 className="font-bold text-base text-white">Save to Playlist</h3>
               <button
                 type="button"
                 onClick={() => setPlaylistModalTrack(null)}
-                className="text-xs font-bold text-[#5A6B82]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
-            <p className="text-xs text-[#5A6B82]">
-              Track: <strong className="text-[#071B3A]">{playlistModalTrack.title}</strong>
+            <p className="text-xs text-zinc-400">
+              Track: <strong className="text-white">{playlistModalTrack.title}</strong>
             </p>
 
             {myPlaylists.length > 0 && (
@@ -992,17 +1012,17 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       setActionMsg(`Added "${playlistModalTrack.title}" to "${pl.title}".`);
                       setPlaylistModalTrack(null);
                     }}
-                    className="w-full text-left flex items-center justify-between p-3 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-xs font-bold text-[#071B3A]"
+                    className="w-full text-left flex items-center justify-between p-3 rounded-xl bg-[#181826] hover:bg-white/10 text-xs font-bold text-white"
                   >
                     <span className="truncate">{pl.title}</span>
-                    <span className="text-[#236BCE]">+ Add</span>
+                    <span className="text-[#C8F900]">+ Add</span>
                   </button>
                 ))}
               </div>
             )}
 
-            <form onSubmit={handleCreatePlaylistAndAdd} className="pt-2 border-t border-[#DCE6F2] space-y-2">
-              <label className="text-xs font-bold text-[#071B3A] block">Or Create New Playlist</label>
+            <form onSubmit={handleCreatePlaylistAndAdd} className="pt-2 border-t border-white/10 space-y-2">
+              <label className="text-xs font-bold text-white block">Or Create New Playlist</label>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1010,11 +1030,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   value={newPlaylistTitle}
                   onChange={(e) => setNewPlaylistTitle(e.target.value)}
                   placeholder="Playlist name..."
-                  className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#236BCE]"
+                  className="flex-1 bg-[#181826] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <button
                   type="submit"
-                  className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
+                  className="zed-btn-icon font-extrabold px-4 py-2 rounded-xl text-xs"
                 >
                   Create
                 </button>

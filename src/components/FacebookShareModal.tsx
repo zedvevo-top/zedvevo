@@ -137,23 +137,23 @@ export const FacebookShareModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#020A17]/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={closeFacebookShare}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-white text-[#071B3A] shadow-2xl pb-safe"
+        className="w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#11111A] border border-white/15 text-white shadow-2xl pb-safe"
       >
-        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xl px-5 py-4 border-b border-[#E2E9F3] flex items-center justify-between gap-3">
+        <div className="sticky top-0 z-10 bg-[#11111A]/95 backdrop-blur-xl px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#1877F2] text-white flex items-center justify-center shrink-0">
               <Share2 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-display text-sm sm:text-base font-extrabold truncate">
+              <h3 className="font-display text-sm sm:text-base font-extrabold truncate text-white">
                 Share to Facebook
               </h3>
-              <p className="text-[11px] text-[#5A6B82] truncate">
+              <p className="text-[11px] text-zinc-400 truncate">
                 Promotional kit, links &amp; Meta Graph publishing
               </p>
             </div>
@@ -162,7 +162,7 @@ export const FacebookShareModal: React.FC = () => {
             type="button"
             onClick={closeFacebookShare}
             aria-label="Close share sheet"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] flex items-center justify-center shrink-0"
+            className="min-h-[40px] min-w-[40px] rounded-full bg-[#151520] hover:bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-zinc-300"
           >
             <X className="w-4 h-4" />
           </button>
@@ -170,7 +170,7 @@ export const FacebookShareModal: React.FC = () => {
 
         <div className="p-5 space-y-4">
           {/* Promo Artwork Preview */}
-          <div className="rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]">
+          <div className="rounded-2xl overflow-hidden border border-white/15 bg-[#0B0B12]">
             <div className="aspect-[1200/630] relative">
               <SmartImage
                 src={artworkUrl}
@@ -179,14 +179,14 @@ export const FacebookShareModal: React.FC = () => {
                 fallbackType={facebookShareTarget.mediaType === 'video' ? 'video' : 'music'}
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/90 via-transparent to-transparent flex flex-col justify-end p-4 text-white">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#93C5FD]">
+              <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/90 via-transparent to-transparent flex flex-col justify-end p-4 text-white">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#C8F900]">
                   Zedvevo · 1200×630 Promo Card
                 </span>
                 <p className="font-display font-extrabold text-sm sm:text-base line-clamp-1">
                   {facebookShareTarget.title}
                 </p>
-                <p className="text-xs text-blue-100 truncate">{facebookShareTarget.artistName}</p>
+                <p className="text-xs text-zinc-300 truncate">{facebookShareTarget.artistName}</p>
               </div>
             </div>
           </div>
@@ -197,48 +197,48 @@ export const FacebookShareModal: React.FC = () => {
               href={fbShareDialogUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[46px] px-4 rounded-2xl bg-[#1877F2] hover:bg-[#1465D0] text-white font-bold text-xs inline-flex items-center justify-center gap-2 transition-colors"
+              className="min-h-[46px] px-4 rounded-full bg-[#1877F2] hover:bg-[#1465D0] text-white font-bold text-xs inline-flex items-center justify-center gap-2 transition-colors"
             >
               <ExternalLink className="w-4 h-4" /> Open Facebook Share
             </a>
             <button
               type="button"
               onClick={() => void handleNativeShare()}
-              className="min-h-[46px] px-4 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs inline-flex items-center justify-center gap-2 transition-colors"
+              className="min-h-[46px] px-4 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] font-extrabold text-xs inline-flex items-center justify-center gap-2 transition-colors"
             >
               <Share2 className="w-4 h-4" /> Share to Stories / Apps
             </button>
           </div>
 
           {/* Promotional Kit */}
-          <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-2.5">
+          <div className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5">
-                <ImageIcon className="w-3.5 h-3.5 text-[#236BCE]" /> Promotional Media Kit
+              <span className="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-[#C8F900]" /> Promotional Media Kit
               </span>
               {artworkUrl && (
                 <button
                   type="button"
                   onClick={handleDownloadArtwork}
-                  className="text-[11px] font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                  className="text-[11px] font-bold text-[#C8F900] hover:underline inline-flex items-center gap-1"
                 >
                   <Download className="w-3 h-3" /> Save Artwork
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2 bg-white border border-[#DCE6F2] rounded-xl p-2">
+            <div className="flex items-center gap-2 bg-[#0B0B12] border border-white/15 rounded-xl p-2">
               <input
                 type="text"
                 readOnly
                 value={facebookShareTarget.shareUrl}
-                className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-[#071B3A] focus:outline-none px-1"
+                className="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-white focus:outline-none px-1"
               />
               <button
                 type="button"
                 onClick={() => void handleCopy(facebookShareTarget.shareUrl, 'link')}
-                className="min-h-[34px] px-3 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                className="min-h-[34px] px-3 rounded-full bg-[#C8F900] hover:bg-[#D4FF26] text-[#05050A] text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0"
               >
-                {copiedLink ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                {copiedLink ? <Check className="w-3 h-3 text-[#05050A]" /> : <Copy className="w-3 h-3" />}
                 {copiedLink ? 'Copied' : 'Copy'}
               </button>
             </div>
@@ -247,14 +247,14 @@ export const FacebookShareModal: React.FC = () => {
                 readOnly
                 value={caption}
                 rows={3}
-                className="w-full rounded-xl bg-white border border-[#DCE6F2] p-2.5 text-[11px] text-[#142238] resize-none focus:outline-none"
+                className="w-full rounded-xl bg-[#0B0B12] border border-white/15 p-2.5 text-[11px] text-zinc-200 resize-none focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => void handleCopy(caption, 'caption')}
-                className="text-[11px] font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                className="text-[11px] font-bold text-[#C8F900] hover:underline inline-flex items-center gap-1"
               >
-                {copiedCaption ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                {copiedCaption ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                 {copiedCaption ? 'Promo caption copied!' : 'Copy promotional caption'}
               </button>
             </div>
@@ -262,12 +262,12 @@ export const FacebookShareModal: React.FC = () => {
 
           {/* Admin Direct Facebook Page Publishing */}
           {isAdmin && (
-            <div className="p-4 rounded-2xl bg-[#EDF3FC] border border-[#236BCE]/30 space-y-3">
+            <div className="p-4 rounded-2xl bg-[#D946EF]/15 border border-[#D946EF]/35 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-extrabold text-[#071B3A]">
+                <p className="text-xs font-extrabold text-white">
                   Admin: Publish to Facebook Page
                 </p>
-                <span className={`text-[10px] font-bold ${metaPublicConfig?.connected ? 'text-emerald-700' : 'text-amber-700'}`}>
+                <span className={`text-[10px] font-bold ${metaPublicConfig?.connected ? 'text-emerald-300' : 'text-amber-300'}`}>
                   {metaPublicConfig?.connected
                     ? metaPublicConfig.pageName || 'Connected'
                     : 'Not Connected'}
@@ -280,10 +280,10 @@ export const FacebookShareModal: React.FC = () => {
                     type="button"
                     onClick={() => setAdminPostType(pt)}
                     disabled={pt === 'video' && !facebookShareTarget.videoUrl}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold capitalize border disabled:opacity-40 ${
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-bold capitalize border disabled:opacity-40 ${
                       adminPostType === pt
-                        ? 'bg-[#071B3A] border-[#071B3A] text-white'
-                        : 'bg-white border-[#DCE6F2] text-[#071B3A]'
+                        ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A]'
+                        : 'bg-[#151520] border-white/15 text-zinc-300'
                     }`}
                   >
                     {pt === 'photo' ? 'Artwork Post' : pt === 'video' ? 'Video Post' : 'Link Post'}
@@ -294,15 +294,17 @@ export const FacebookShareModal: React.FC = () => {
                 type="button"
                 disabled={adminPublishing}
                 onClick={() => void handleAdminPublishToPage()}
-                className="w-full min-h-[42px] rounded-xl bg-[#1877F2] hover:bg-[#1465D0] disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[42px] rounded-full bg-[#1877F2] hover:bg-[#1465D0] disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
               >
                 {adminPublishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 {adminPublishing ? 'Publishing via Meta API...' : 'Publish to Connected Page'}
               </button>
               {adminStatus && (
                 <div
-                  className={`p-2.5 rounded-xl text-[11px] flex items-start gap-2 ${
-                    adminStatus.ok ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-900'
+                  className={`p-2.5 rounded-xl text-[11px] flex items-start gap-2 border ${
+                    adminStatus.ok
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
                   }`}
                 >
                   {adminStatus.ok ? (
@@ -329,8 +331,8 @@ export const FacebookShareModal: React.FC = () => {
           )}
 
           {/* Honest Licensing Note */}
-          <div className="flex items-start gap-2 p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] text-[#5A6B82] leading-relaxed">
-            <Info className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 p-3 rounded-xl bg-[#151520] border border-white/10 text-[11px] text-zinc-400 leading-relaxed">
+            <Info className="w-4 h-4 text-[#C8F900] shrink-0 mt-0.5" />
             <span>
               Adding songs directly inside Facebook’s Stories/Reels Music Library requires official Meta music licensing and distributor delivery. You can share the promotional artwork, link, and authorized video clips right away.
             </span>

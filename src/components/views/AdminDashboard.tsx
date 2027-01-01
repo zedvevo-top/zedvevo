@@ -51,7 +51,9 @@ import {
   Youtube,
   Smartphone,
   Disc3,
+  Mail,
 } from 'lucide-react';
+import { formatReleasedAgo } from '../../utils/relativeTime';
 import { getSupabaseSyncAuthHeaders } from '../../services/supabaseSyncService';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import type { AdProvider } from '../../types';
@@ -484,6 +486,155 @@ export const AdminDashboard: React.FC = () => {
   const [firebaseDiagLogs, setFirebaseDiagLogs] = useState<FirestoreErrorInfo[]>(() => getAdminFirebaseLogs());
   const [sysOpsSaving, setSysOpsSaving] = useState(false);
 
+  // SMTP Email Delivery & Password Reset state
+  interface SmtpStatusPayload {
+    configured: boolean;
+    source: 'supabase' | 'env' | 'none';
+    host: string;
+    port: number;
+    secure: boolean;
+    userMasked: string;
+    userRaw: string;
+    fromEmail: string;
+    fromName: string;
+    hasPassword: boolean;
+    updatedAt?: string;
+    lastTestedAt?: string;
+    lastTestOk?: boolean;
+    lastTestError?: string;
+    supabaseUrl?: string;
+    supabaseAdminAuthReady?: boolean;
+    remainingChecklist: Array<{ id: string; label: string; done: boolean; detail: string }>;
+  }
+  const [smtpStatus, setSmtpStatus] = useState<SmtpStatusPayload | null>(null);
+  const [smtpLoading, setSmtpLoading] = useState(false);
+  const [smtpHost, setSmtpHost] = useState('');
+  const [smtpPort, setSmtpPort] = useState('587');
+  const [smtpSecure, setSmtpSecure] = useState(false);
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
+  const [smtpFromEmail, setSmtpFromEmail] = useState('');
+  const [smtpFromName, setSmtpFromName] = useState('Zedvevo');
+  const [smtpTestRecipient, setSmtpTestRecipient] = useState('');
+  const [smtpSaving, setSmtpSaving] = useState(false);
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpResult, setSmtpResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [smtpDirty, setSmtpDirty] = useState(false);
+  const [adminRealtimeTick, setAdminRealtimeTick] = useState<string>('');
+
+  const loadSmtpStatus = async (silent = false) => {
+    if (!isAdmin) return;
+    if (!silent) setSmtpLoading(true);
+    try {
+      const headers = await getSupabaseSyncAuthHeaders();
+      const res = await fetch('/api/admin/smtp/status', { headers, cache: 'no-store' });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: SmtpStatusPayload; error?: string };
+      if (res.ok && data.status) {
+        setSmtpStatus(data.status);
+        if (!smtpDirty) {
+          setSmtpHost(data.status.host || '');
+          setSmtpPort(String(data.status.port || 587));
+          setSmtpSecure(Boolean(data.status.secure));
+          setSmtpUser(data.status.userRaw || '');
+          setSmtpFromEmail(data.status.fromEmail || '');
+          setSmtpFromName(data.status.fromName || 'Zedvevo');
+        }
+      }
+    } catch {
+      // ignore non-fatal initial load error
+    } finally {
+      if (!silent) setSmtpLoading(false);
+    }
+  };
+
+  const handleSaveSmtpConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSmtpSaving(true);
+    setSmtpResult(null);
+    try {
+      const headers = await getSupabaseSyncAuthHeaders();
+      const res = await fetch('/api/admin/smtp/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          host: smtpHost.trim(),
+          port: Number(smtpPort || 587),
+          secure: smtpSecure,
+          user: smtpUser.trim(),
+          pass: smtpPass.trim() || undefined,
+          fromEmail: smtpFromEmail.trim(),
+          fromName: smtpFromName.trim() || 'Zedvevo',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        verifyOk?: boolean;
+        verifyError?: string;
+        status?: SmtpStatusPayload;
+      };
+      if (data.status) setSmtpStatus(data.status);
+      if (!res.ok || !data.ok) {
+        const msg = data.error || data.verifyError || 'Failed to save SMTP configuration.';
+        setSmtpResult({ ok: false, message: msg });
+        showError(new Error(msg), msg);
+        return;
+      }
+      setSmtpPass('');
+      setSmtpDirty(false);
+      if (data.verifyOk) {
+        const okMsg = 'SMTP configuration encrypted, saved, and live connection verified!';
+        setSmtpResult({ ok: true, message: okMsg });
+        showSuccess(okMsg);
+      } else {
+        const warnMsg = `SMTP settings saved, but live handshake check failed: ${data.verifyError || 'Check Host/Port/App Password.'}`;
+        setSmtpResult({ ok: false, message: warnMsg });
+        showError(new Error(warnMsg), warnMsg);
+      }
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to save SMTP configuration.');
+      setSmtpResult({ ok: false, message: msg });
+      showError(err, msg);
+    } finally {
+      setSmtpSaving(false);
+    }
+  };
+
+  const handleTestSmtpDelivery = async () => {
+    setSmtpTesting(true);
+    setSmtpResult(null);
+    try {
+      const headers = await getSupabaseSyncAuthHeaders();
+      const res = await fetch('/api/admin/smtp/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ to: smtpTestRecipient.trim() || undefined }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+        status?: SmtpStatusPayload;
+      };
+      if (data.status) setSmtpStatus(data.status);
+      if (!res.ok || !data.ok) {
+        const msg = data.error || data.message || 'SMTP test failed.';
+        setSmtpResult({ ok: false, message: msg });
+        showError(new Error(msg), msg);
+        return;
+      }
+      const msg = data.message || 'SMTP test succeeded!';
+      setSmtpResult({ ok: true, message: msg });
+      showSuccess(msg);
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'SMTP connection test failed.');
+      setSmtpResult({ ok: false, message: msg });
+      showError(err, msg);
+    } finally {
+      setSmtpTesting(false);
+    }
+  };
+
   // Admin Access Registry form state
   const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -895,8 +1046,9 @@ export const AdminDashboard: React.FC = () => {
       void loadLipilaLedger();
       void loadLipilaGatewayConfig();
       void refreshAdminDashboardData();
-    } else if (tab === 'system_ops') {
+    } else if (tab === 'system_ops' || tab === 'supabase') {
       setFirebaseDiagLogs(getAdminFirebaseLogs());
+      void loadSmtpStatus(false);
     } else if (tab === 'content') {
       void loadMediaMigrationAudit();
       void refreshAdminDashboardData();
@@ -904,6 +1056,40 @@ export const AdminDashboard: React.FC = () => {
       void refreshAdminDashboardData();
     }
   }, [tab, isAdmin, firebaseUser?.uid]);
+
+  // Real-time SSE + BroadcastChannel + Supabase live sync across all Admin Dashboard views
+  useEffect(() => {
+    if (!isAdmin || !firebaseUser?.uid) return;
+    let debounceTimer: number | null = null;
+    const onRealtimeSync = () => {
+      setAdminRealtimeTick(new Date().toLocaleTimeString());
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void refreshAdminDashboardData();
+        if (tab === 'overview') {
+          void loadStorageStats();
+          void loadLipilaLedger();
+          void loadTopVisitedPages(true);
+        } else if (tab === 'finance') {
+          void loadLipilaLedger();
+        } else if (tab === 'system_ops' || tab === 'supabase') {
+          void loadSmtpStatus(true);
+        } else if (tab === 'logs') {
+          void loadServerAuditLogs(true);
+        } else if (tab === 'content') {
+          void loadMediaMigrationAudit();
+        }
+      }, 900);
+    };
+    window.addEventListener('zedvevo:realtime-sync', onRealtimeSync);
+    window.addEventListener('zedvevo:data-refresh', onRealtimeSync);
+    return () => {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      window.removeEventListener('zedvevo:realtime-sync', onRealtimeSync);
+      window.removeEventListener('zedvevo:data-refresh', onRealtimeSync);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, firebaseUser?.uid, tab]);
 
   // Real-time SSE sync + automatic background check while pending Lipila payments exist
   useEffect(() => {
@@ -1074,9 +1260,9 @@ export const AdminDashboard: React.FC = () => {
   if (!isAdmin) {
     return (
       <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-3">
-        <Shield className="w-10 h-10 text-[#236BCE] mx-auto" />
-        <h2 className="font-display text-xl font-extrabold text-[#071B3A]">Administrator Access Restricted</h2>
-        <p className="text-xs text-[#5A6B82]">
+        <Shield className="w-10 h-10 text-[#C8F900] mx-auto" />
+        <h2 className="font-display text-xl font-extrabold text-white">Administrator Access Restricted</h2>
+        <p className="text-xs text-zinc-400">
           Only verified platform administrators can access the Zedvevo Master Control Panel.
         </p>
       </div>
@@ -1925,12 +2111,18 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
-      <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 md:p-8 text-white shadow-xl">
+      <div className="zed-discover-gradient rounded-3xl p-6 md:p-8 text-white shadow-xl border border-[#A855F7]/30">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-bold text-[#93C5FD] flex items-center gap-1.5">
-              <Shield className="w-4 h-4" /> Zedvevo Master Control Panel
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold text-[#FACC15] flex items-center gap-1.5">
+                <Shield className="w-4 h-4" /> Zedvevo Master Control Panel
+              </p>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#190830]/75 border border-[#FACC15]/40 text-[10px] font-bold text-[#FDE047]">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Live Real-Time Sync{adminRealtimeTick ? ` · ${adminRealtimeTick}` : ''}
+              </span>
+            </div>
             <h2 className="font-display text-2xl md:text-3xl font-extrabold mt-1">
               Platform Administration, Central Video Publishing, Podcasts & Advertising
             </h2>
@@ -1949,14 +2141,14 @@ export const AdminDashboard: React.FC = () => {
                 setSyncingAdminDb(false);
               }
             }}
-            className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 shrink-0"
+            className="px-4 py-2 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingAdminDb ? 'animate-spin' : ''}`} />
             {syncingAdminDb ? 'Syncing DB...' : 'Sync Live DB'}
           </button>
         </div>
         {statusMessage && (
-          <div className="mt-3 bg-emerald-500/20 border border-emerald-300/40 rounded-xl px-4 py-2.5 text-xs text-emerald-100 font-semibold flex items-center justify-between gap-2">
+          <div className="mt-3 bg-emerald-500/20 border border-emerald-400/40 rounded-2xl px-4 py-2.5 text-xs text-emerald-100 font-semibold flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
               {statusMessage}
@@ -1967,7 +2159,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
         {statusError && (
-          <div className="mt-3 bg-rose-500/20 border border-rose-300/50 rounded-xl px-4 py-2.5 text-xs text-rose-100 font-semibold flex items-center justify-between gap-2">
+          <div className="mt-3 bg-rose-500/20 border border-rose-400/50 rounded-2xl px-4 py-2.5 text-xs text-rose-100 font-semibold flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
               {statusError}
@@ -1987,10 +2179,10 @@ export const AdminDashboard: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors ${
+              className={`px-4 py-2.5 rounded-full text-xs whitespace-nowrap flex items-center gap-1.5 transition-all ${
                 tab === item.id
-                  ? 'bg-[#071B3A] text-white shadow-sm'
-                  : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                  ? 'zed-btn-gold font-extrabold shadow-sm'
+                  : 'zed-btn-icon-surface font-bold text-zinc-200 hover:text-white'
               }`}
             >
               <Icon className="w-3.5 h-3.5" /> {item.label}
@@ -2062,16 +2254,16 @@ export const AdminDashboard: React.FC = () => {
         return (
         <div className="space-y-6">
           {/* Real-Time Site Views & Permanent Cumulative Analytics */}
-          <div className="bg-gradient-to-r from-[#071B3A] to-[#1D5BB3] rounded-3xl p-5 md:p-6 text-white shadow-lg space-y-4">
+          <div className="ios-card border border-[#C8F900]/25 rounded-3xl p-5 md:p-6 text-white shadow-lg space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-1">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#93C5FD] flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Permanent Site Views
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8F900] flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#C8F900] animate-pulse" /> Permanent Site Views
                 </p>
-                <h3 className="font-display text-2xl md:text-3xl font-extrabold tabular-nums">
+                <h3 className="font-display text-2xl md:text-3xl font-extrabold tabular-nums text-white">
                   {siteMetrics.totalViews.toLocaleString()} Total Lifetime Views
                 </h3>
-                <p className="text-xs text-blue-100/90">
+                <p className="text-xs text-zinc-400">
                   Cumulative database-backed traffic across all browsers and phones
                   {topPagesTotal > 0 ? ` · ${topPagesTotal.toLocaleString()} tracked page views` : ''}.
                 </p>
@@ -2091,18 +2283,18 @@ export const AdminDashboard: React.FC = () => {
                       setRefreshingSiteViews(false);
                     }
                   }}
-                  className="bg-white/15 hover:bg-white/25 border border-white/20 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                  className="bg-white/10 hover:bg-white/15 border border-white/15 rounded-full px-4 py-2.5 text-xs font-bold text-white inline-flex items-center gap-1.5"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingSiteViews ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${refreshingSiteViews ? 'animate-spin' : ''}`} />
                   {refreshingSiteViews ? 'Refreshing...' : 'Refresh Views'}
                 </button>
-                <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3 min-w-[140px]">
-                  <p className="text-[10px] font-bold uppercase text-blue-200">Live Active Now</p>
-                  <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
+                <div className="bg-[#0B0B12] border border-white/10 rounded-2xl px-4 py-3 min-w-[140px]">
+                  <p className="text-[10px] font-bold uppercase text-zinc-400">Live Active Now</p>
+                  <p className="text-2xl font-extrabold text-[#C8F900] tabular-nums mt-0.5">
                     {(siteMetrics.activeVisitors ?? 0).toLocaleString()}
                   </p>
                   {connectedPhonesCount > 0 && (
-                    <p className="text-[10px] text-blue-100 font-semibold mt-0.5">
+                    <p className="text-[10px] text-zinc-300 font-semibold mt-0.5">
                       {connectedPhonesCount.toLocaleString()} APK {connectedPhonesCount === 1 ? 'phone' : 'phones'}
                     </p>
                   )}
@@ -2110,35 +2302,35 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Today</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{siteMetrics.dailyViews.toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">Today</p>
+                <p className="text-lg font-extrabold tabular-nums text-white mt-0.5">{siteMetrics.dailyViews.toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Yesterday</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.yesterdayViews || 0).toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">Yesterday</p>
+                <p className="text-lg font-extrabold tabular-nums text-white mt-0.5">{(siteMetrics.yesterdayViews || 0).toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">This Week</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.weeklyViews ?? 0).toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">This Week</p>
+                <p className="text-lg font-extrabold tabular-nums text-white mt-0.5">{(siteMetrics.weeklyViews ?? 0).toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">This Month</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.monthlyViews ?? 0).toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">This Month</p>
+                <p className="text-lg font-extrabold tabular-nums text-white mt-0.5">{(siteMetrics.monthlyViews ?? 0).toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Unique Visitors</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">Unique Visitors</p>
+                <p className="text-lg font-extrabold tabular-nums text-white mt-0.5">
                   {uniqueVisitorsCount.toLocaleString()}
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Total Plays</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalSongPlays.toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">Total Plays</p>
+                <p className="text-lg font-extrabold tabular-nums text-[#C8F900] mt-0.5">{totalSongPlays.toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Video Views</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalZedvevoVideoViews.toLocaleString()}</p>
+              <div className="bg-[#151520] border border-white/10 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-zinc-400">Video Views</p>
+                <p className="text-lg font-extrabold tabular-nums text-[#F0ABFC] mt-0.5">{totalZedvevoVideoViews.toLocaleString()}</p>
               </div>
             </div>
           </div>
@@ -2163,74 +2355,74 @@ export const AdminDashboard: React.FC = () => {
                 setOverviewPricingSaving(false);
               }
             }}
-            className="ios-card p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4 border border-[#236BCE]/25"
+            className="ios-card p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4 border border-[#C8F900]/25"
           >
             <div className="space-y-1">
-              <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-                <DollarSign className="w-4 h-4 text-[#236BCE]" /> Real-Time Upload Pricing
+              <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
+                <DollarSign className="w-4 h-4 text-[#C8F900]" /> Real-Time Upload Pricing
               </h3>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Change Song, Video, Album Upload, and Music Distribution fees live (set 0 for Free). Updates push instantly to every user page.
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Song Upload (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={songFee}
                   onChange={(e) => setSongFee(e.target.value)}
-                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Video Upload (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={videoFee}
                   onChange={(e) => setVideoFee(e.target.value)}
-                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Album Upload (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Album Upload (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={albumFee}
                   onChange={(e) => setAlbumFee(e.target.value)}
-                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Distribution (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Distribution (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={distributionFee}
                   onChange={(e) => setDistributionFee(e.target.value)}
-                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-extrabold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
-              <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] pb-2 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-bold text-zinc-200 pb-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={sysRequireUploadFee}
                   onChange={(e) => setSysRequireUploadFee(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Require Fee
               </label>
               <button
                 type="submit"
                 disabled={overviewPricingSaving}
-                className="bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-xs whitespace-nowrap"
+                className="zed-btn-gold disabled:opacity-60 font-extrabold px-5 py-2.5 rounded-full text-xs whitespace-nowrap transition-colors"
               >
                 {overviewPricingSaving ? 'Updating...' : 'Apply Live Prices'}
               </button>
@@ -2239,37 +2431,37 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Registered Profiles</span>
-              <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{profiles.length}</h3>
+              <span className="text-xs text-zinc-400 font-semibold">Registered Profiles</span>
+              <h3 className="text-3xl font-extrabold text-white mt-1 tabular-nums">{profiles.length}</h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Songs (Branded / Pending)</span>
-              <h3 className="text-3xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Songs (Branded / Pending)</span>
+              <h3 className="text-3xl font-extrabold text-[#C8F900] mt-1 tabular-nums">
                 {masterTracks.length}{' '}
-                <span className="text-xs font-bold text-[#5A6B82]">
+                <span className="text-xs font-bold text-zinc-400">
                   ({brandedCount}/{pendingJingleCount})
                 </span>
               </h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Podcasts &amp; Episodes</span>
-              <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Podcasts &amp; Episodes</span>
+              <h3 className="text-3xl font-extrabold text-white mt-1 tabular-nums">
                 {allPodcastsAdmin.length} · {allEpisodesAdmin.length}
               </h3>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Videos &amp; Feed Posts</span>
-              <h3 className="text-3xl font-extrabold text-[#102D52] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Videos &amp; Feed Posts</span>
+              <h3 className="text-3xl font-extrabold text-[#F0ABFC] mt-1 tabular-nums">
                 {videos.length} · {feedPosts.length}
               </h3>
             </div>
             <button
               type="button"
               onClick={() => setTab('reports')}
-              className="ios-card p-5 text-left hover:border-[#236BCE] transition-colors"
+              className="ios-card p-5 text-left hover:border-[#C8F900]/50 transition-colors"
             >
-              <span className="text-xs text-[#5A6B82] font-semibold">Open Reports</span>
-              <h3 className={`text-3xl font-extrabold mt-1 tabular-nums ${openReportsCount > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
+              <span className="text-xs text-zinc-400 font-semibold">Open Reports</span>
+              <h3 className={`text-3xl font-extrabold mt-1 tabular-nums ${openReportsCount > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
                 {openReportsCount}
               </h3>
             </button>
@@ -2282,27 +2474,27 @@ export const AdminDashboard: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="ios-card p-6 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-[#236BCE]" /> Most Viewed Videos
+                <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#C8F900]" /> Most Viewed Videos
                 </h3>
-                <span className="text-[11px] font-bold text-[#5A6B82]">Live Rank</span>
+                <span className="text-[11px] font-bold text-zinc-400">Live Rank</span>
               </div>
               {mergedMostViewedVideos.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No videos recorded yet.</p>
+                <p className="text-xs text-zinc-400">No videos recorded yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {mergedMostViewedVideos.slice(0, 6).map((item, idx) => (
                     <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">
-                          <span className="text-[#236BCE] mr-1.5">#{idx + 1}</span>
+                        <p className="font-bold text-white truncate">
+                          <span className="text-[#C8F900] mr-1.5">#{idx + 1}</span>
                           {item.title}
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {item.creator} · {item.source}
                         </p>
                       </div>
-                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                      <span className="font-extrabold text-zinc-200 tabular-nums shrink-0">
                         {item.views.toLocaleString()} views
                       </span>
                     </div>
@@ -2313,27 +2505,27 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="ios-card p-6 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-                  <Music className="w-4 h-4 text-[#236BCE]" /> Most Played Songs
+                <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
+                  <Music className="w-4 h-4 text-[#C8F900]" /> Most Played Songs
                 </h3>
-                <span className="text-[11px] font-bold text-[#5A6B82]">Live Streams</span>
+                <span className="text-[11px] font-bold text-zinc-400">Live Streams</span>
               </div>
               {mostPlayedTracks.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No songs published yet.</p>
+                <p className="text-xs text-zinc-400">No songs published yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {mostPlayedTracks.slice(0, 6).map((t, idx) => (
                     <div key={t.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">
-                          <span className="text-[#236BCE] mr-1.5">#{idx + 1}</span>
+                        <p className="font-bold text-white truncate">
+                          <span className="text-[#C8F900] mr-1.5">#{idx + 1}</span>
                           {t.title}
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {t.artistName} · {(t.likes || 0).toLocaleString()} likes
                         </p>
                       </div>
-                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                      <span className="font-extrabold text-zinc-200 tabular-nums shrink-0">
                         {(t.plays || 0).toLocaleString()} plays
                       </span>
                     </div>
@@ -2344,8 +2536,8 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="ios-card p-6 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-                  <Crown className="w-4 h-4 text-[#236BCE]" /> Top Artists &amp; Creators
+                <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
+                  <Crown className="w-4 h-4 text-[#C8F900]" /> Top Artists &amp; Creators
                 </h3>
                 <button
                   type="button"
@@ -2353,28 +2545,28 @@ export const AdminDashboard: React.FC = () => {
                     setUserRoleFilter('artist');
                     setTab('users');
                   }}
-                  className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                  className="text-[11px] font-bold text-[#C8F900] hover:underline"
                 >
                   Manage All
                 </button>
               </div>
               {topArtistsByImpact.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No artists or creators registered yet.</p>
+                <p className="text-xs text-zinc-400">No artists or creators registered yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
+                <div className="divide-y divide-white/10">
                   {topArtistsByImpact.slice(0, 6).map((row, idx) => (
                     <div key={row.profile.uid} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate flex items-center gap-1">
-                          <span className="text-[#236BCE] mr-1">#{idx + 1}</span>
+                        <p className="font-bold text-white truncate flex items-center gap-1">
+                          <span className="text-[#C8F900] mr-1">#{idx + 1}</span>
                           {row.profile.displayName}
                           {row.profile.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] truncate capitalize">
+                        <p className="text-[11px] text-zinc-400 truncate capitalize">
                           {row.profile.role} · {row.songsCount} songs · {row.videosCount} videos
                         </p>
                       </div>
-                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                      <span className="font-extrabold text-zinc-200 tabular-nums shrink-0">
                         {(row.profile.followersCount || 0).toLocaleString()} fans
                       </span>
                     </div>
@@ -2387,10 +2579,10 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-[#236BCE]" /> Most Visited Pages
+                <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#C8F900]" /> Most Visited Pages
                 </h3>
-                <p className="text-[11px] text-[#5A6B82]">
+                <p className="text-[11px] text-zinc-400">
                   Live tracked route views across Zedvevo ({topPagesTotal.toLocaleString()} total page views).
                 </p>
               </div>
@@ -2399,15 +2591,15 @@ export const AdminDashboard: React.FC = () => {
                   type="button"
                   onClick={() => void loadTopVisitedPages(false)}
                   disabled={refreshingTopPages}
-                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-full text-[11px] font-bold border border-white/15 bg-white/10 text-white hover:bg-white/15 flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingTopPages ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${refreshingTopPages ? 'animate-spin' : ''}`} />
                   Refresh
                 </button>
               </div>
             </div>
             {topPages.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">Page visits will appear here automatically as visitors browse Zedvevo.</p>
+              <p className="text-xs text-zinc-400">Page visits will appear here automatically as visitors browse Zedvevo.</p>
             ) : (
               <div className="space-y-2.5">
                 {topPages.map((pg, idx) => {
@@ -2417,22 +2609,22 @@ export const AdminDashboard: React.FC = () => {
                     <div key={pg.path} className="space-y-1">
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <div className="min-w-0 flex items-center gap-2">
-                          <span className="font-extrabold text-[#236BCE] tabular-nums w-5 shrink-0">#{idx + 1}</span>
-                          <span className="font-bold text-[#071B3A] truncate">{pg.label}</span>
-                          <span className="text-[11px] font-mono text-[#5A6B82] truncate hidden sm:inline">{pg.path}</span>
+                          <span className="font-extrabold text-[#C8F900] tabular-nums w-5 shrink-0">#{idx + 1}</span>
+                          <span className="font-bold text-white truncate">{pg.label}</span>
+                          <span className="text-[11px] font-mono text-zinc-400 truncate hidden sm:inline">{pg.path}</span>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-[10px] text-[#5A6B82] hidden md:inline">
+                          <span className="text-[10px] text-zinc-500 hidden md:inline">
                             {new Date(pg.lastVisitedAt).toLocaleString()}
                           </span>
-                          <span className="font-extrabold text-[#071B3A] tabular-nums">
+                          <span className="font-extrabold text-zinc-200 tabular-nums">
                             {pg.count.toLocaleString()} views
                           </span>
                         </div>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-[#EEF2F7] overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#236BCE] transition-all duration-300"
+                          className="h-full rounded-full bg-[#C8F900] transition-all duration-300"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -2448,10 +2640,10 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                    <HardDrive className="w-4 h-4 text-[#236BCE]" /> Server Media Storage Monitor
+                  <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-[#C8F900]" /> Server Media Storage Monitor
                   </h3>
-                  <p className="text-xs text-[#5A6B82]">
+                  <p className="text-xs text-zinc-400">
                     Live usage breakdown for audio, video, and artwork stored on the Zedvevo media volume.
                   </p>
                 </div>
@@ -2459,9 +2651,9 @@ export const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={storageLoading}
                   onClick={() => void loadStorageStats()}
-                  className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${storageLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${storageLoading ? 'animate-spin' : ''}`} />
                   Refresh
                 </button>
               </div>
@@ -2469,44 +2661,44 @@ export const AdminDashboard: React.FC = () => {
               {storageStats ? (
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
-                      <p className="text-[11px] font-bold text-[#5A6B82]">Total Media Size</p>
-                      <p className="text-xl font-extrabold text-[#071B3A] tabular-nums mt-0.5">
+                    <div className="bg-[#151520] border border-white/10 rounded-2xl p-3.5">
+                      <p className="text-[11px] font-bold text-zinc-400">Total Media Size</p>
+                      <p className="text-xl font-extrabold text-white tabular-nums mt-0.5">
                         {formatBytes(storageStats.totalBytes)}
                       </p>
                     </div>
-                    <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
-                      <p className="text-[11px] font-bold text-[#5A6B82]">Stored Files</p>
-                      <p className="text-xl font-extrabold text-[#236BCE] tabular-nums mt-0.5">
+                    <div className="bg-[#151520] border border-white/10 rounded-2xl p-3.5">
+                      <p className="text-[11px] font-bold text-zinc-400">Stored Files</p>
+                      <p className="text-xl font-extrabold text-[#C8F900] tabular-nums mt-0.5">
                         {storageStats.totalFiles.toLocaleString()}
                       </p>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
-                      <p className="text-[10px] font-bold text-[#5A6B82]">Audio</p>
-                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.audioCount} files</p>
-                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.audioBytes)}</p>
+                    <div className="bg-[#0B0B12] border border-white/10 rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-zinc-400">Audio</p>
+                      <p className="font-bold text-white tabular-nums">{storageStats.audioCount} files</p>
+                      <p className="text-[11px] text-[#C8F900] font-semibold tabular-nums">{formatBytes(storageStats.audioBytes)}</p>
                     </div>
-                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
-                      <p className="text-[10px] font-bold text-[#5A6B82]">Video</p>
-                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.videoCount} files</p>
-                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.videoBytes)}</p>
+                    <div className="bg-[#0B0B12] border border-white/10 rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-zinc-400">Video</p>
+                      <p className="font-bold text-white tabular-nums">{storageStats.videoCount} files</p>
+                      <p className="text-[11px] text-[#C8F900] font-semibold tabular-nums">{formatBytes(storageStats.videoBytes)}</p>
                     </div>
-                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
-                      <p className="text-[10px] font-bold text-[#5A6B82]">Images</p>
-                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.imageCount} files</p>
-                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.imageBytes)}</p>
+                    <div className="bg-[#0B0B12] border border-white/10 rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-zinc-400">Images</p>
+                      <p className="font-bold text-white tabular-nums">{storageStats.imageCount} files</p>
+                      <p className="text-[11px] text-[#C8F900] font-semibold tabular-nums">{formatBytes(storageStats.imageBytes)}</p>
                     </div>
-                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
-                      <p className="text-[10px] font-bold text-[#5A6B82]">Other</p>
-                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.otherCount} files</p>
-                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.otherBytes)}</p>
+                    <div className="bg-[#0B0B12] border border-white/10 rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-zinc-400">Other</p>
+                      <p className="font-bold text-white tabular-nums">{storageStats.otherCount} files</p>
+                      <p className="text-[11px] text-[#C8F900] font-semibold tabular-nums">{formatBytes(storageStats.otherBytes)}</p>
                     </div>
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   {storageLoading ? 'Scanning media storage volume...' : 'Click Refresh to load storage statistics.'}
                 </p>
               )}
@@ -2514,20 +2706,20 @@ export const AdminDashboard: React.FC = () => {
 
             {/* Broadcast Platform Notification */}
             <form onSubmit={handleSendBroadcast} className="ios-card p-6 space-y-3">
-              <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                <Send className="w-4 h-4 text-[#236BCE]" /> Send Platform Notification
+              <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                <Send className="w-4 h-4 text-[#C8F900]" /> Send Platform Notification
               </h3>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Deliver real-time notifications to all registered Zedvevo accounts or target a specific member.
               </p>
               <select
                 value={broadcastTargetUid}
                 onChange={(e) => setBroadcastTargetUid(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
               >
-                <option value="">Broadcast to All Members ({profiles.length} accounts)</option>
+                <option value="" className="bg-[#151520] text-white">Broadcast to All Members ({profiles.length} accounts)</option>
                 {profiles.slice(0, 100).map((p) => (
-                  <option key={p.uid} value={p.uid}>
+                  <option key={p.uid} value={p.uid} className="bg-[#151520] text-white">
                     {p.displayName} ({p.role})
                   </option>
                 ))}
@@ -2538,7 +2730,7 @@ export const AdminDashboard: React.FC = () => {
                 value={broadcastTitle}
                 onChange={(e) => setBroadcastTitle(e.target.value)}
                 placeholder="Notification headline..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <textarea
                 required
@@ -2546,12 +2738,12 @@ export const AdminDashboard: React.FC = () => {
                 value={broadcastMessage}
                 onChange={(e) => setBroadcastMessage(e.target.value)}
                 placeholder="Write announcement or creator update..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238] resize-none"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus:border-[#C8F900]"
               />
               <button
                 type="submit"
                 disabled={broadcastSending}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+                className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 rounded-full text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 {broadcastSending ? 'Sending...' : broadcastTargetUid ? 'Send Direct Notification' : 'Broadcast Notification'}
@@ -2601,18 +2793,20 @@ export const AdminDashboard: React.FC = () => {
             }}
             className="ios-card p-6 md:p-8 space-y-6"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EEF6] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
               <div>
-                <h3 className="font-display font-extrabold text-lg text-[#071B3A] flex items-center gap-2">
-                  <Power className="w-5 h-5 text-[#236BCE]" /> Master System Operations Control
+                <h3 className="font-display font-extrabold text-lg text-white flex items-center gap-2">
+                  <Power className="w-5 h-5 text-[#C8F900]" /> Master System Operations Control
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Control every public platform feature in real time — registrations, uploads, fees, downloads, feed, comments, YouTube discovery, site views counter, homepage views below hero banner, and maintenance mode.
                 </p>
               </div>
               <span
-                className={`px-3 py-1 rounded-xl text-xs font-extrabold ${
-                  sysMaintenanceMode ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'
+                className={`px-3 py-1 rounded-full text-xs font-extrabold border ${
+                  sysMaintenanceMode
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                    : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                 }`}
               >
                 {sysMaintenanceMode ? 'Maintenance Mode ACTIVE' : 'All Systems Live'}
@@ -2699,23 +2893,23 @@ export const AdminDashboard: React.FC = () => {
                   key={toggle.label}
                   className={`p-4 rounded-2xl border flex items-center justify-between gap-4 ${
                     toggle.danger && toggle.value
-                      ? 'bg-amber-50 border-amber-200'
-                      : 'bg-[#F5F7FA] border-[#DCE6F2]'
+                      ? 'bg-amber-500/15 border-amber-400/35'
+                      : 'bg-[#151520] border-white/10'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-[#071B3A]">{toggle.label}</p>
-                    <p className="text-[11px] text-[#5A6B82] mt-0.5">{toggle.desc}</p>
+                    <p className="text-xs font-extrabold text-white">{toggle.label}</p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">{toggle.desc}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => toggle.setter(!toggle.value)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold shrink-0 transition-colors ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold shrink-0 transition-colors ${
                       toggle.value
                         ? toggle.danger
-                          ? 'bg-amber-600 text-white'
-                          : 'bg-emerald-600 text-white'
-                        : 'bg-white border border-[#DCE6F2] text-[#5A6B82]'
+                          ? 'bg-amber-500 text-[#05050A]'
+                          : 'zed-btn-gold'
+                        : 'bg-white/10 border border-white/15 text-zinc-400'
                     }`}
                   >
                     {toggle.value ? 'ENABLED' : 'PAUSED'}
@@ -2726,86 +2920,306 @@ export const AdminDashboard: React.FC = () => {
 
             {sysMaintenanceMode && (
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Maintenance Notice Message</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Maintenance Notice Message</label>
                 <input
                   type="text"
                   maxLength={280}
                   value={sysMaintenanceMessage}
                   onChange={(e) => setSysMaintenanceMessage(e.target.value)}
                   placeholder="Zedvevo is undergoing scheduled system upgrades. We will be back online shortly."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E8EEF6]">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10">
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Upload Fee (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Upload Fee (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   value={songFee}
                   onChange={(e) => setSongFee(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Annual Pro Fee (ZMW)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Annual Pro Fee (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   value={annualFee}
                   onChange={(e) => setAnnualFee(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Platform Commission (%)</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Platform Commission (%)</label>
                 <input
                   type="number"
                   min={0}
                   max={100}
                   value={commission}
                   onChange={(e) => setCommission(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Top Announcement Banner</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Top Announcement Banner</label>
                 <input
                   type="text"
                   maxLength={280}
                   value={announcementText}
                   onChange={(e) => setAnnouncementText(e.target.value)}
                   placeholder="Optional global banner..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[11px] text-[#5A6B82] flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-[#236BCE]" />
+              <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[#C8F900]" />
                 Changes propagate immediately to all active visitors and listeners.
               </p>
               <button
                 type="submit"
                 disabled={sysOpsSaving}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-2xl text-xs"
+                className="zed-btn-gold disabled:opacity-60 font-extrabold px-6 py-3 rounded-full text-xs"
               >
                 {sysOpsSaving ? 'Applying System Controls...' : 'Save & Apply System Operations'}
               </button>
             </div>
           </form>
 
+          {/* EMAIL DELIVERY & CUSTOM SMTP SETTINGS (PASSWORD RESET FIX) */}
+          <form onSubmit={handleSaveSmtpConfig} className="ios-card p-6 md:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+              <div>
+                <h3 className="font-display font-extrabold text-lg text-white flex items-center gap-2">
+                  <Mail className="w-5 h-5 text-[#FACC15]" /> Email Delivery &amp; Custom SMTP Settings (Password Reset)
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  Fixes empty <code className="text-zinc-200">{'{}'}</code> or gateway timeout errors when users reset passwords by connecting Zedvevo directly to your SMTP server.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-extrabold border ${
+                    smtpStatus?.configured && smtpStatus?.lastTestOk
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : smtpStatus?.configured
+                      ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                      : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                  }`}
+                >
+                  {smtpStatus?.configured && smtpStatus?.lastTestOk
+                    ? 'SMTP Verified & Ready'
+                    : smtpStatus?.configured
+                    ? 'SMTP Saved — Needs Verification'
+                    : 'SMTP Setup Remaining'}
+                </span>
+                <button
+                  type="button"
+                  disabled={smtpLoading}
+                  onClick={() => void loadSmtpStatus(false)}
+                  className="px-3 py-1.5 rounded-full zed-btn-icon-surface text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${smtpLoading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+              </div>
+            </div>
+
+            {smtpStatus?.remainingChecklist && (
+              <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 space-y-2.5">
+                <p className="text-xs font-extrabold text-white">SMTP Completion Checklist (What&apos;s Remaining)</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {smtpStatus.remainingChecklist.map((step) => (
+                    <div
+                      key={step.id}
+                      className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                        step.done
+                          ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-100'
+                          : 'bg-amber-500/10 border-amber-400/30 text-amber-100'
+                      }`}
+                    >
+                      {step.done ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold">{step.label}</p>
+                        <p className="text-[11px] opacity-85 mt-0.5 break-words">{step.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">SMTP Host</label>
+                <input
+                  type="text"
+                  value={smtpHost}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    setSmtpHost(e.target.value);
+                  }}
+                  placeholder="smtp.gmail.com / smtp.resend.com / smtp.zoho.com"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">SMTP Port</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={smtpPort}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    const p = Number(e.target.value);
+                    setSmtpPort(e.target.value);
+                    if (p === 465) setSmtpSecure(true);
+                    else if (p === 587 || p === 2525) setSmtpSecure(false);
+                  }}
+                  placeholder="587 (STARTTLS) or 465 (SSL)"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Encryption Mode</label>
+                <select
+                  value={smtpSecure ? 'ssl' : 'starttls'}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    const isSsl = e.target.value === 'ssl';
+                    setSmtpSecure(isSsl);
+                    if (isSsl && smtpPort === '587') setSmtpPort('465');
+                    if (!isSsl && smtpPort === '465') setSmtpPort('587');
+                  }}
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#A855F7]"
+                >
+                  <option value="starttls" className="bg-[#151520] text-white">STARTTLS (Port 587 / 2525 — Recommended)</option>
+                  <option value="ssl" className="bg-[#151520] text-white">SSL / Implicit TLS (Port 465)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">SMTP Username</label>
+                <input
+                  type="text"
+                  value={smtpUser}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    setSmtpUser(e.target.value);
+                  }}
+                  placeholder="your-account@gmail.com or resend"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">
+                  SMTP Password / App Password {smtpStatus?.hasPassword ? '(Saved — leave blank to keep)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={smtpPass}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    setSmtpPass(e.target.value);
+                  }}
+                  placeholder={smtpStatus?.hasPassword ? '•••••••••••• (leave blank to keep)' : 'Enter SMTP password or App Password'}
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Sender &quot;From&quot; Email</label>
+                <input
+                  type="email"
+                  value={smtpFromEmail}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    setSmtpFromEmail(e.target.value);
+                  }}
+                  placeholder="noreply@zedvevo.xyz"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Sender Display Name</label>
+                <input
+                  type="text"
+                  value={smtpFromName}
+                  onChange={(e) => {
+                    setSmtpDirty(true);
+                    setSmtpFromName(e.target.value);
+                  }}
+                  placeholder="Zedvevo"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Test Email Recipient (optional)</label>
+                <input
+                  type="email"
+                  value={smtpTestRecipient}
+                  onChange={(e) => setSmtpTestRecipient(e.target.value)}
+                  placeholder="admin@zedvevo.xyz (receives a live verification email)"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#A855F7]"
+                />
+              </div>
+            </div>
+
+            {smtpResult && (
+              <div
+                className={`p-3 rounded-xl border text-xs font-semibold ${
+                  smtpResult.ok
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                }`}
+              >
+                {smtpResult.message}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-zinc-400">
+                Credentials are encrypted on the server (AES-256-GCM) and never exposed to browsers. Remember to also configure Supabase Dashboard Custom SMTP or set <code className="text-zinc-200">SUPABASE_SECRET_KEY</code> on the server.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={smtpTesting}
+                  onClick={() => void handleTestSmtpDelivery()}
+                  className="zed-btn-icon disabled:opacity-60 font-extrabold px-5 py-2.5 rounded-full text-xs"
+                >
+                  {smtpTesting ? 'Testing SMTP...' : smtpTestRecipient.trim() ? 'Send Test Email' : 'Verify SMTP Handshake'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={smtpSaving}
+                  className="zed-btn-gold disabled:opacity-60 font-extrabold px-6 py-2.5 rounded-full text-xs"
+                >
+                  {smtpSaving ? 'Saving & Verifying...' : 'Save & Verify SMTP'}
+                </button>
+              </div>
+            </div>
+          </form>
+
           {/* ADMIN-ONLY FIREBASE & SYSTEM DIAGNOSTICS */}
           <div className="ios-card p-6 md:p-8 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EEF6] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
               <div>
-                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-[#236BCE]" /> System &amp; Firebase Diagnostics (Admin Only)
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#C8F900]" /> System &amp; Firebase Diagnostics (Admin Only)
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Internal database permission and connectivity diagnostics are hidden from public users and visible strictly to verified admins here.
                 </p>
               </div>
@@ -2813,9 +3227,9 @@ export const AdminDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFirebaseDiagLogs(getAdminFirebaseLogs())}
-                  className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                  <RefreshCw className="w-3.5 h-3.5 text-[#C8F900]" /> Refresh
                 </button>
                 {firebaseDiagLogs.length > 0 && (
                   <button
@@ -2824,7 +3238,7 @@ export const AdminDashboard: React.FC = () => {
                       clearAdminFirebaseLogs();
                       setFirebaseDiagLogs([]);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800"
+                    className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-xs font-bold text-amber-200"
                   >
                     Clear Buffer
                   </button>
@@ -2833,22 +3247,22 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {firebaseDiagLogs.length === 0 ? (
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+              <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-200 font-semibold flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" /> No database diagnostic warnings recorded during this session.
               </div>
             ) : (
               <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                 {firebaseDiagLogs.map((entry, idx) => (
-                  <div key={`${entry.timestamp || idx}-${entry.path || 'unknown'}`} className="p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs space-y-1">
+                  <div key={`${entry.timestamp || idx}-${entry.path || 'unknown'}`} className="p-3 rounded-xl bg-[#151520] border border-white/10 text-xs space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-extrabold text-[#071B3A] uppercase">
+                      <span className="font-extrabold text-white uppercase">
                         {entry.operationType} · {entry.path || 'global'}
                       </span>
-                      <span className="text-[11px] text-[#5A6B82]">
+                      <span className="text-[11px] text-zinc-400">
                         {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : 'Recent'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-amber-800 font-medium break-all">{entry.error}</p>
+                    <p className="text-[11px] text-amber-300 font-medium break-all">{entry.error}</p>
                   </div>
                 ))}
               </div>
@@ -2868,21 +3282,21 @@ export const AdminDashboard: React.FC = () => {
                   alt={officialYouTubeStatus.channelTitle || 'Zedvevo Videos'}
                   fallbackType="avatar"
                   fallbackLabel={officialYouTubeStatus.channelTitle || 'ZV'}
-                  className="w-16 h-16 rounded-2xl object-cover border border-[#DCE6F2]"
+                  className="w-16 h-16 rounded-2xl object-cover border border-white/15"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-2xl bg-[#EDF3FC] text-[#236BCE] flex items-center justify-center">
+                <div className="w-16 h-16 rounded-2xl bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC] flex items-center justify-center">
                   <Video className="w-7 h-7" />
                 </div>
               )}
               <div>
-                <p className="text-xs font-bold text-[#236BCE]">
+                <p className="text-xs font-bold text-[#C8F900]">
                   Official Channel: {officialYouTubeStatus?.channelHandle || '@ZedvevoVideos'}
                 </p>
-                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-xl font-extrabold text-white">
                   {officialYouTubeStatus?.channelTitle || 'Zedvevo Videos'}
                 </h3>
-                <p className="text-xs text-[#5A6B82] mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {officialYouTubeStatus?.connected
                     ? officialYouTubeStatus.channelVerified
                       ? `Verified OAuth Connection · ${(officialYouTubeStatus.videoCount || 0).toLocaleString()} videos`
@@ -2897,7 +3311,7 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ytConnecting}
                 onClick={handleConnectOfficialYT}
-                className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs"
+                className="zed-btn-gold font-extrabold px-5 py-2.5 rounded-full text-xs transition-colors"
               >
                 {ytConnecting
                   ? 'Verifying OAuth...'
@@ -2909,7 +3323,7 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ytConfigSaving}
                 onClick={handleForceConfigureYouTube}
-                className="bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="bg-[#D946EF]/20 hover:bg-[#D946EF]/30 border border-[#D946EF]/40 disabled:opacity-60 text-[#F0ABFC] font-bold px-4 py-2.5 rounded-full text-xs inline-flex items-center gap-1.5"
               >
                 <RotateCw className={`w-3.5 h-3.5 ${ytConfigSaving ? 'animate-spin' : ''}`} />
                 {ytConfigSaving ? 'Forcing...' : 'Force Configure & Sync'}
@@ -2918,19 +3332,19 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ytSyncing}
                 onClick={handleSyncOfficialYT}
-                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold px-4 py-2.5 rounded-full text-xs inline-flex items-center gap-1.5"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${ytSyncing ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${ytSyncing ? 'animate-spin' : ''}`} />
                 {ytSyncing ? 'Syncing...' : 'Sync Videos'}
               </button>
                 <button
                   type="button"
                   disabled={ytConfigSaving}
                   onClick={handleToggleAutoPublishYT}
-                  className={`font-bold px-4 py-2.5 rounded-xl text-xs border transition-colors ${
+                  className={`font-bold px-4 py-2.5 rounded-full text-xs border transition-colors ${
                     ytAutoPublish
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 hover:bg-emerald-500/25'
+                      : 'bg-amber-500/15 text-amber-200 border-amber-400/35 hover:bg-amber-500/25'
                   }`}
                 >
                   {ytConfigSaving ? 'Updating...' : ytAutoPublish ? 'Auto-Publish: ON' : 'Auto-Publish: OFF'}
@@ -2946,7 +3360,7 @@ export const AdminDashboard: React.FC = () => {
                         showError(err, 'Failed to disconnect official YouTube account.');
                       }
                     }}
-                    className="bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs border border-[#DCE6F2]"
+                    className="bg-white/10 text-zinc-300 hover:text-white font-bold px-4 py-2.5 rounded-full text-xs border border-white/15"
                   >
                     Disconnect
                   </button>
@@ -2958,24 +3372,28 @@ export const AdminDashboard: React.FC = () => {
           <form onSubmit={handleSaveYouTubeConfig} className="ios-card p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h4 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <Key className="w-4 h-4 text-[#236BCE]" /> YouTube API &amp; OAuth Credentials (Admin Only)
+                <h4 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Key className="w-4 h-4 text-[#C8F900]" /> YouTube API &amp; OAuth Credentials (Admin Only)
                 </h4>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Encrypted server-side configuration powering live YouTube catalog sync, discovery, and @ZedvevoVideos OAuth publishing. Never visible to non-admin users.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 shrink-0 text-[11px] font-bold">
                 <span
-                  className={`px-2.5 py-1 rounded-lg ${
-                    ytAdminConfig?.hasApiKey ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                  className={`px-2.5 py-1 rounded-full border ${
+                    ytAdminConfig?.hasApiKey
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                   }`}
                 >
                   API Key: {ytAdminConfig?.hasApiKey ? `Connected (${ytAdminConfig.apiKeyMasked})` : 'Not set'}
                 </span>
                 <span
-                  className={`px-2.5 py-1 rounded-lg ${
-                    ytAdminConfig?.hasOauthClientId ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                  className={`px-2.5 py-1 rounded-full border ${
+                    ytAdminConfig?.hasOauthClientId
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                   }`}
                 >
                   OAuth Client: {ytAdminConfig?.hasOauthClientId ? `Connected (${ytAdminConfig.oauthClientIdMasked})` : 'Not set'}
@@ -2985,40 +3403,40 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">YouTube OAuth Client ID</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">YouTube OAuth Client ID</label>
                 <input
                   type="text"
                   value={ytOauthClientIdInput}
                   onChange={(e) => setYtOauthClientIdInput(e.target.value)}
                   placeholder="Google OAuth Client ID"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 font-mono focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Official YouTube Handle</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Official YouTube Handle</label>
                 <input
                   type="text"
                   value={ytOfficialHandleInput}
                   onChange={(e) => setYtOfficialHandleInput(e.target.value)}
                   placeholder="@ZedvevoVideos"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             {typeof window !== 'undefined' && (
-              <div className="rounded-xl bg-[#EDF3FC]/70 border border-[#DCE6F2] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="rounded-xl bg-[#151520] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#071B3A]">
+                  <p className="text-[11px] font-bold text-white">
                     Authorized JavaScript Origin (fixes Error 400: origin_mismatch)
                   </p>
-                  <p className="text-[11px] text-[#5A6B82] mt-0.5 break-all">
+                  <p className="text-[11px] text-zinc-400 mt-0.5 break-all">
                     In Google Cloud Console → APIs &amp; Services → Credentials → your OAuth 2.0 Web Client ID, add BOTH{' '}
-                    <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                    <code className="font-mono font-bold text-[#C8F900] bg-[#0B0B12] px-1.5 py-0.5 rounded border border-white/15">
                       https://www.zedvevo.xyz
                     </code>{' '}
                     and{' '}
-                    <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                    <code className="font-mono font-bold text-[#C8F900] bg-[#0B0B12] px-1.5 py-0.5 rounded border border-white/15">
                       https://zedvevo.xyz
                     </code>
                     {window.location.origin !== 'https://www.zedvevo.xyz' &&
@@ -3026,7 +3444,7 @@ export const AdminDashboard: React.FC = () => {
                       <>
                         {' '}
                         plus{' '}
-                        <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                        <code className="font-mono font-bold text-[#C8F900] bg-[#0B0B12] px-1.5 py-0.5 rounded border border-white/15">
                           {window.location.origin}
                         </code>
                       </>
@@ -3047,9 +3465,9 @@ export const AdminDashboard: React.FC = () => {
                       showSuccess(`Copy this origin: ${origin}`);
                     }
                   }}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-bold text-[#071B3A]"
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-white"
                 >
-                  <Copy className="w-3.5 h-3.5 text-[#236BCE]" />
+                  <Copy className="w-3.5 h-3.5 text-[#C8F900]" />
                   Copy Origin
                 </button>
               </div>
@@ -3058,8 +3476,8 @@ export const AdminDashboard: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-bold text-[#071B3A]">YouTube Data API Key</span>
-                  <span className={ytAdminConfig?.hasApiKey ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                  <span className="font-bold text-zinc-200">YouTube Data API Key</span>
+                  <span className={ytAdminConfig?.hasApiKey ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
                     {ytAdminConfig?.hasApiKey ? `Saved (${ytAdminConfig.apiKeyMasked})` : 'Not set'}
                   </span>
                 </div>
@@ -3069,13 +3487,13 @@ export const AdminDashboard: React.FC = () => {
                   value={ytApiKeyInput}
                   onChange={(e) => setYtApiKeyInput(e.target.value)}
                   placeholder={ytAdminConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter YouTube API Key'}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-bold text-[#071B3A]">OAuth Client Secret</span>
-                  <span className={ytAdminConfig?.hasOauthClientSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                  <span className="font-bold text-zinc-200">OAuth Client Secret</span>
+                  <span className={ytAdminConfig?.hasOauthClientSecret ? 'text-emerald-300 font-bold' : 'text-zinc-400'}>
                     {ytAdminConfig?.hasOauthClientSecret ? 'Saved' : 'Optional'}
                   </span>
                 </div>
@@ -3085,13 +3503,13 @@ export const AdminDashboard: React.FC = () => {
                   value={ytOauthSecretInput}
                   onChange={(e) => setYtOauthSecretInput(e.target.value)}
                   placeholder={ytAdminConfig?.hasOauthClientSecret ? 'Leave blank to keep' : 'Optional Client Secret'}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-bold text-[#071B3A]">Channel Refresh Token</span>
-                  <span className={ytAdminConfig?.hasRefreshToken ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                  <span className="font-bold text-zinc-200">Channel Refresh Token</span>
+                  <span className={ytAdminConfig?.hasRefreshToken ? 'text-emerald-300 font-bold' : 'text-zinc-400'}>
                     {ytAdminConfig?.hasRefreshToken ? 'Saved' : 'Optional'}
                   </span>
                 </div>
@@ -3101,7 +3519,7 @@ export const AdminDashboard: React.FC = () => {
                   value={ytRefreshTokenInput}
                   onChange={(e) => setYtRefreshTokenInput(e.target.value)}
                   placeholder={ytAdminConfig?.hasRefreshToken ? 'Leave blank to keep' : 'Optional Refresh Token'}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
@@ -3110,8 +3528,8 @@ export const AdminDashboard: React.FC = () => {
               <div
                 className={`rounded-xl p-3 text-xs border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   ytTestResult.ok
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
+                    : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
                 }`}
               >
                 <div className="flex items-start gap-2">
@@ -3127,7 +3545,7 @@ export const AdminDashboard: React.FC = () => {
                     type="button"
                     disabled={ytConfigSaving}
                     onClick={handleForceConfigureYouTube}
-                    className="shrink-0 bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold px-3 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1"
+                    className="shrink-0 zed-btn-gold disabled:opacity-60 font-extrabold px-3.5 py-1.5 rounded-full text-[11px] inline-flex items-center gap-1"
                   >
                     <RotateCw className={`w-3 h-3 ${ytConfigSaving ? 'animate-spin' : ''}`} />
                     Force Configure
@@ -3140,7 +3558,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="submit"
                 disabled={ytConfigSaving}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs"
+                className="zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 px-5 rounded-full text-xs transition-colors"
               >
                 {ytConfigSaving ? 'Encrypting & Saving...' : 'Save YouTube Config'}
               </button>
@@ -3148,7 +3566,7 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ytConfigSaving}
                 onClick={handleForceConfigureYouTube}
-                className="bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="bg-[#D946EF]/20 hover:bg-[#D946EF]/30 border border-[#D946EF]/40 disabled:opacity-60 text-[#F0ABFC] font-bold py-2.5 px-4 rounded-full text-xs inline-flex items-center gap-1.5"
               >
                 <RotateCw className={`w-3.5 h-3.5 ${ytConfigSaving ? 'animate-spin' : ''}`} />
                 {ytConfigSaving ? 'Forcing...' : 'Force Configure & Sync'}
@@ -3157,9 +3575,9 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ytTesting}
                 onClick={handleTestYouTube}
-                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold py-2.5 px-4 rounded-full text-xs inline-flex items-center gap-1.5"
               >
-                <Wifi className="w-3.5 h-3.5 text-[#236BCE]" />
+                <Wifi className="w-3.5 h-3.5 text-[#C8F900]" />
                 {ytTesting ? 'Testing...' : 'Test YouTube Connection'}
               </button>
             </div>
@@ -3167,20 +3585,20 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+              <h4 className="font-display font-extrabold text-base text-white">
                 Central Video Upload Queue & Retries ({youtubeUploadJobs.length})
               </h4>
               {youtubeUploadJobs.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No central video uploads recorded yet.</p>
+                <p className="text-xs text-zinc-400">No central video uploads recorded yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto">
+                <div className="divide-y divide-white/10 max-h-96 overflow-y-auto">
                   {youtubeUploadJobs.map((job) => (
                     <div key={job.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">
-                          {job.title} <span className="font-normal text-[#5A6B82]">by {job.artistName}</span>
+                        <p className="font-bold text-white truncate">
+                          {job.title} <span className="font-normal text-zinc-400">by {job.artistName}</span>
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {job.status === 'failed'
                             ? job.errorMessage || 'Upload failed'
                             : job.youtubeId
@@ -3190,12 +3608,12 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                             job.status === 'completed'
-                              ? 'bg-emerald-50 text-emerald-700'
+                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                               : job.status === 'failed'
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'bg-[#EDF3FC] text-[#236BCE]'
+                                ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                                : 'bg-[#D946EF]/15 border-[#D946EF]/35 text-[#F0ABFC]'
                           }`}
                         >
                           {job.status}
@@ -3205,7 +3623,7 @@ export const AdminDashboard: React.FC = () => {
                             type="button"
                             disabled={retryingJobId === job.id}
                             onClick={() => handleRetryJob(job)}
-                            className="px-3 py-1 rounded-lg bg-[#071B3A] text-white font-bold text-[11px] inline-flex items-center gap-1"
+                            className="px-3 py-1 rounded-full zed-btn-gold font-extrabold text-[11px] inline-flex items-center gap-1"
                           >
                             <RotateCw className={`w-3 h-3 ${retryingJobId === job.id ? 'animate-spin' : ''}`} />
                             {retryingJobId === job.id ? 'Retrying...' : 'Retry'}
@@ -3219,25 +3637,27 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+              <h4 className="font-display font-extrabold text-base text-white">
                 Publishing History Log ({youtubeUploadHistory.length})
               </h4>
               {youtubeUploadHistory.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No central publishing history entries yet.</p>
+                <p className="text-xs text-zinc-400">No central publishing history entries yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto">
+                <div className="divide-y divide-white/10 max-h-96 overflow-y-auto">
                   {youtubeUploadHistory.map((h) => (
                     <div key={h.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A] truncate">{h.title}</p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="font-bold text-white truncate">{h.title}</p>
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {h.artistName} · {h.channelHandle || '@ZedvevoVideos'}{' '}
                           {h.youtubeId ? `· ${h.youtubeId}` : ''}
                         </p>
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${
-                          h.status === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 border ${
+                          h.status === 'completed'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                            : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                         }`}
                       >
                         {h.status}
@@ -3259,8 +3679,8 @@ export const AdminDashboard: React.FC = () => {
             {/* Create / Edit Podcast Show */}
             <form onSubmit={handleSavePodcastShow} className="ios-card p-6 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <Podcast className="w-4 h-4 text-[#236BCE]" />
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Podcast className="w-4 h-4 text-[#C8F900]" />
                   {editingPodcast ? 'Edit Podcast Show' : 'Create Podcast Show'}
                 </h3>
                 {editingPodcast && (
@@ -3274,7 +3694,7 @@ export const AdminDashboard: React.FC = () => {
                       setPodDesc('');
                       setPodScheduledAt('');
                     }}
-                    className="text-xs font-bold text-[#236BCE]"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Cancel Edit
                   </button>
@@ -3288,7 +3708,7 @@ export const AdminDashboard: React.FC = () => {
                   value={podTitle}
                   onChange={(e) => setPodTitle(e.target.value)}
                   placeholder="Podcast Show Title"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <input
                   type="text"
@@ -3296,7 +3716,7 @@ export const AdminDashboard: React.FC = () => {
                   value={podHostName}
                   onChange={(e) => setPodHostName(e.target.value)}
                   placeholder="Host Name"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
@@ -3304,21 +3724,21 @@ export const AdminDashboard: React.FC = () => {
                 <select
                   value={podCategory}
                   onChange={(e) => setPodCategory(e.target.value)}
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 >
-                  <option value="Music Talk">Music Talk</option>
-                  <option value="Interviews">Interviews</option>
-                  <option value="Culture">Culture</option>
-                  <option value="Industry">Industry</option>
-                  <option value="Comedy">Comedy</option>
-                  <option value="Lifestyle">Lifestyle</option>
-                  <option value="Faith & Motivation">Faith & Motivation</option>
+                  <option value="Music Talk" className="bg-[#151520] text-white">Music Talk</option>
+                  <option value="Interviews" className="bg-[#151520] text-white">Interviews</option>
+                  <option value="Culture" className="bg-[#151520] text-white">Culture</option>
+                  <option value="Industry" className="bg-[#151520] text-white">Industry</option>
+                  <option value="Comedy" className="bg-[#151520] text-white">Comedy</option>
+                  <option value="Lifestyle" className="bg-[#151520] text-white">Lifestyle</option>
+                  <option value="Faith & Motivation" className="bg-[#151520] text-white">Faith & Motivation</option>
                 </select>
                 <input
                   type="datetime-local"
                   value={podScheduledAt}
                   onChange={(e) => setPodScheduledAt(e.target.value)}
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   title="Optional release schedule"
                 />
               </div>
@@ -3327,18 +3747,18 @@ export const AdminDashboard: React.FC = () => {
                 value={podDesc}
                 onChange={(e) => setPodDesc(e.target.value)}
                 placeholder="Show description..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-16 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm h-16 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="text"
                 value={podHostBio}
                 onChange={(e) => setPodHostBio(e.target.value)}
                 placeholder="Host bio (optional)"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
 
               <div className="grid grid-cols-2 gap-3">
-                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-2.5 text-center text-xs font-bold cursor-pointer truncate">
+                <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-2.5 text-center text-xs font-bold text-zinc-200 cursor-pointer truncate">
                   {podCoverFile ? podCoverFile.name : 'Show Artwork (Device)'}
                   <input
                     type="file"
@@ -3347,7 +3767,7 @@ export const AdminDashboard: React.FC = () => {
                     className="hidden"
                   />
                 </label>
-                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-2.5 text-center text-xs font-bold cursor-pointer truncate">
+                <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-2.5 text-center text-xs font-bold text-zinc-200 cursor-pointer truncate">
                   {podHostAvatarFile ? podHostAvatarFile.name : 'Host Avatar (Optional)'}
                   <input
                     type="file"
@@ -3358,17 +3778,17 @@ export const AdminDashboard: React.FC = () => {
                 </label>
               </div>
 
-              <div className="flex flex-wrap gap-4 text-xs font-semibold text-[#071B3A]">
+              <div className="flex flex-wrap gap-4 text-xs font-semibold text-zinc-200">
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={podPublished} onChange={(e) => setPodPublished(e.target.checked)} className="accent-[#236BCE]" />
+                  <input type="checkbox" checked={podPublished} onChange={(e) => setPodPublished(e.target.checked)} className="accent-[#C8F900]" />
                   Published
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={podFeatured} onChange={(e) => setPodFeatured(e.target.checked)} className="accent-[#236BCE]" />
+                  <input type="checkbox" checked={podFeatured} onChange={(e) => setPodFeatured(e.target.checked)} className="accent-[#C8F900]" />
                   Featured
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" checked={podExclusive} onChange={(e) => setPodExclusive(e.target.checked)} className="accent-[#236BCE]" />
+                  <input type="checkbox" checked={podExclusive} onChange={(e) => setPodExclusive(e.target.checked)} className="accent-[#C8F900]" />
                   Zedvevo Exclusive
                 </label>
               </div>
@@ -3376,7 +3796,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="submit"
                 disabled={podSubmitting}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+                className="w-full zed-btn-gold font-extrabold py-2.5 rounded-full text-xs transition-colors"
               >
                 {podSubmitting ? 'Saving Show...' : editingPodcast ? 'Save Show Changes' : 'Create Podcast Show'}
               </button>
@@ -3385,21 +3805,21 @@ export const AdminDashboard: React.FC = () => {
             {/* Upload Podcast Episode + Announcement */}
             <div className="space-y-6">
               <form onSubmit={handleCreateEpisode} className="ios-card p-6 space-y-3">
-                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <Plus className="w-4 h-4 text-[#236BCE]" /> Upload Podcast Episode
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-[#C8F900]" /> Upload Podcast Episode
                 </h3>
 
                 <select
                   value={epPodcastId || allPodcastsAdmin[0]?.id || ''}
                   onChange={(e) => setEpPodcastId(e.target.value)}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                   required
                 >
                   {allPodcastsAdmin.length === 0 ? (
-                    <option value="">Create a Podcast Show first</option>
+                    <option value="" className="bg-[#151520] text-white">Create a Podcast Show first</option>
                   ) : (
                     allPodcastsAdmin.map((show) => (
-                      <option key={show.id} value={show.id}>
+                      <option key={show.id} value={show.id} className="bg-[#151520] text-white">
                         {show.title} ({show.hostName})
                       </option>
                     ))
@@ -3413,7 +3833,7 @@ export const AdminDashboard: React.FC = () => {
                     value={epTitle}
                     onChange={(e) => setEpTitle(e.target.value)}
                     placeholder="Episode Title"
-                    className="sm:col-span-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                    className="sm:col-span-2 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <input
                     type="number"
@@ -3421,7 +3841,7 @@ export const AdminDashboard: React.FC = () => {
                     value={epNumber}
                     onChange={(e) => setEpNumber(e.target.value)}
                     placeholder="Ep #"
-                    className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                    className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
 
@@ -3429,11 +3849,11 @@ export const AdminDashboard: React.FC = () => {
                   value={epDesc}
                   onChange={(e) => setEpDesc(e.target.value)}
                   placeholder="Episode summary or show notes..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-16 resize-none text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm h-16 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-2.5 text-center text-xs font-bold cursor-pointer truncate">
+                  <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-2.5 text-center text-xs font-bold text-zinc-200 cursor-pointer truncate">
                     {epAudioFile ? epAudioFile.name : 'Audio File (MP3/WAV/M4A)'}
                     <input
                       type="file"
@@ -3442,7 +3862,7 @@ export const AdminDashboard: React.FC = () => {
                       className="hidden"
                     />
                   </label>
-                  <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-2.5 text-center text-xs font-bold cursor-pointer truncate">
+                  <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-2.5 text-center text-xs font-bold text-zinc-200 cursor-pointer truncate">
                     {epCoverFile ? epCoverFile.name : 'Episode Cover (Optional)'}
                     <input
                       type="file"
@@ -3458,19 +3878,19 @@ export const AdminDashboard: React.FC = () => {
                     type="datetime-local"
                     value={epScheduledAt}
                     onChange={(e) => setEpScheduledAt(e.target.value)}
-                    className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
-                  <div className="flex flex-wrap gap-3 text-xs font-semibold text-[#071B3A]">
+                  <div className="flex flex-wrap gap-3 text-xs font-semibold text-zinc-200">
                     <label className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={epPublished} onChange={(e) => setEpPublished(e.target.checked)} className="accent-[#236BCE]" />
+                      <input type="checkbox" checked={epPublished} onChange={(e) => setEpPublished(e.target.checked)} className="accent-[#C8F900]" />
                       Live
                     </label>
                     <label className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={epFeatured} onChange={(e) => setEpFeatured(e.target.checked)} className="accent-[#236BCE]" />
+                      <input type="checkbox" checked={epFeatured} onChange={(e) => setEpFeatured(e.target.checked)} className="accent-[#C8F900]" />
                       Featured
                     </label>
                     <label className="flex items-center gap-1 cursor-pointer">
-                      <input type="checkbox" checked={epExclusive} onChange={(e) => setEpExclusive(e.target.checked)} className="accent-[#236BCE]" />
+                      <input type="checkbox" checked={epExclusive} onChange={(e) => setEpExclusive(e.target.checked)} className="accent-[#C8F900]" />
                       Exclusive
                     </label>
                   </div>
@@ -3479,20 +3899,20 @@ export const AdminDashboard: React.FC = () => {
                 <button
                   type="submit"
                   disabled={epSubmitting || allPodcastsAdmin.length === 0}
-                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs"
+                  className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 rounded-full text-xs transition-colors"
                 >
                   {epSubmitting ? 'Uploading Episode...' : 'Publish Podcast Episode'}
                 </button>
               </form>
 
               <div className="ios-card p-5 space-y-2.5">
-                <h4 className="font-bold text-sm text-[#071B3A]">Publish Podcast Announcement</h4>
+                <h4 className="font-bold text-sm text-white">Publish Podcast Announcement</h4>
                 <input
                   type="text"
                   value={podAnnouncementShow}
                   onChange={(e) => setPodAnnouncementShow(e.target.value)}
                   placeholder="Podcast Title (Optional)"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <div className="flex gap-2">
                   <input
@@ -3500,7 +3920,7 @@ export const AdminDashboard: React.FC = () => {
                     value={podAnnouncementText}
                     onChange={(e) => setPodAnnouncementText(e.target.value)}
                     placeholder="e.g. New Podcast Episode Drops Tonight at 8PM!"
-                    className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   <button
                     type="button"
@@ -3516,7 +3936,7 @@ export const AdminDashboard: React.FC = () => {
                         showError(err, 'Failed to publish podcast announcement.');
                       }
                     }}
-                    className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs shrink-0"
+                    className="zed-btn-gold font-extrabold px-4 py-2 rounded-full text-xs shrink-0 transition-colors"
                   >
                     Announce
                   </button>
@@ -3528,15 +3948,15 @@ export const AdminDashboard: React.FC = () => {
           {/* Shows & Episodes Lists */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A]">Podcast Shows ({allPodcastsAdmin.length})</h4>
-              <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto">
+              <h4 className="font-bold text-sm text-white">Podcast Shows ({allPodcastsAdmin.length})</h4>
+              <div className="divide-y divide-white/10 max-h-96 overflow-y-auto">
                 {allPodcastsAdmin.map((show) => (
                   <div key={show.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" fallbackLabel={show.title} className="w-11 h-11 rounded-xl object-cover shrink-0" />
+                      <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" fallbackLabel={show.title} className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/10" />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#071B3A] truncate">{show.title}</p>
-                        <p className="text-[11px] text-[#5A6B82] truncate">
+                        <p className="text-xs font-bold text-white truncate">{show.title}</p>
+                        <p className="text-[11px] text-zinc-400 truncate">
                           {show.hostName} · {show.category} · {show.episodesCount} episodes
                         </p>
                       </div>
@@ -3552,8 +3972,8 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update podcast.');
                           }
                         }}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
-                          show.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                          show.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-400 border border-white/10'
                         }`}
                       >
                         Featured
@@ -3572,7 +3992,7 @@ export const AdminDashboard: React.FC = () => {
                           setPodExclusive(Boolean(show.exclusive));
                           setPodPublished(show.isPublished);
                         }}
-                        className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#EDF3FC] text-[#071B3A]"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white"
                       >
                         Edit
                       </button>
@@ -3586,7 +4006,7 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to delete podcast.');
                           }
                         }}
-                        className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
+                        className="p-1.5 text-zinc-400 hover:text-rose-400"
                         title="Delete Podcast"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -3598,15 +4018,15 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A]">Podcast Episodes ({allEpisodesAdmin.length})</h4>
-              <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto">
+              <h4 className="font-bold text-sm text-white">Podcast Episodes ({allEpisodesAdmin.length})</h4>
+              <div className="divide-y divide-white/10 max-h-96 overflow-y-auto">
                 {allEpisodesAdmin.map((ep) => (
                   <div key={ep.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#071B3A] truncate">
+                      <p className="text-xs font-bold text-white truncate">
                         Ep. {ep.episodeNumber}: {ep.title}
                       </p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">
+                      <p className="text-[11px] text-zinc-400 truncate">
                         {ep.podcastTitle} · {ep.duration} · {ep.plays} plays
                       </p>
                     </div>
@@ -3621,8 +4041,10 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update episode status.');
                           }
                         }}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
-                          ep.isPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                          ep.isPublished
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                            : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                         }`}
                       >
                         {ep.isPublished ? 'Live' : 'Hidden'}
@@ -3637,8 +4059,8 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update episode.');
                           }
                         }}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
-                          ep.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
+                          ep.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-400 border border-white/10'
                         }`}
                       >
                         Featured
@@ -3653,7 +4075,7 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to delete episode.');
                           }
                         }}
-                        className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
+                        className="p-1.5 text-zinc-400 hover:text-rose-400"
                         title="Delete Episode"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -3673,10 +4095,10 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-display font-extrabold text-base text-[#071B3A]">
+                <h3 className="font-display font-extrabold text-base text-white">
                   Top 5 Songs of the Week ({weeklyPeriodInfo.weekStart} – {weeklyPeriodInfo.weekEnd})
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Computed from real weekly streams, unique listeners, and likes. Customize or override positions #1–#5 below.
                 </p>
               </div>
@@ -3686,20 +4108,20 @@ export const AdminDashboard: React.FC = () => {
                   setTop5Draft(computedWeeklyRankings.slice(0, 5));
                   setStatusMessage('Reset Top 5 draft to live automated metrics. Click "Publish Top 5 Chart" to save.');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold"
               >
                 Auto-Fill Live Metrics
               </button>
             </div>
 
             {top5Draft.length === 0 ? (
-              <p className="text-xs text-[#5A6B82]">No published tracks available yet for the weekly chart.</p>
+              <p className="text-xs text-zinc-400">No published tracks available yet for the weekly chart.</p>
             ) : (
               <div className="space-y-3">
                 {top5Draft.map((entry, idx) => (
-                  <div key={`${entry.rank}-${idx}`} className="p-3 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-2">
+                  <div key={`${entry.rank}-${idx}`} className="p-3 rounded-2xl bg-[#151520] border border-white/10 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-0.5 rounded-lg bg-[#071B3A] text-white text-xs font-extrabold">
+                      <span className="px-2.5 py-0.5 rounded-full zed-btn-gold text-xs font-extrabold">
                         #{idx + 1}
                       </span>
                       <select
@@ -3730,10 +4152,10 @@ export const AdminDashboard: React.FC = () => {
                             )
                           );
                         }}
-                        className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold text-[#071B3A]"
+                        className="flex-1 bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                       >
                         {masterTracks.map((t) => (
-                          <option key={t.id} value={t.id}>
+                          <option key={t.id} value={t.id} className="bg-[#151520] text-white">
                             {t.title} — {t.artistName} ({t.plays} plays)
                           </option>
                         ))}
@@ -3745,37 +4167,19 @@ export const AdminDashboard: React.FC = () => {
                             prev.map((item, i) => (i === idx ? { ...item, featured: !item.featured } : item))
                           )
                         }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                          entry.featured ? 'bg-[#236BCE] text-white' : 'bg-white text-[#5A6B82] border border-[#DCE6F2]'
+                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold ${
+                          entry.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-400 border border-white/15'
                         }`}
                       >
                         {entry.featured ? 'Featured' : 'Feature'}
                       </button>
                     </div>
-                    <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                    <p className="text-[11px] text-zinc-400 tabular-nums">
                       Weekly streams: {entry.weeklyStreams} · Unique listeners: {entry.uniqueListeners} · Likes: {entry.weeklyLikes} · Score: {Math.round(entry.score)}
                       {(() => {
                         const t = masterTracks.find((m) => m.id === entry.trackId);
-                        const raw = t?.createdAt || t?.releaseDate;
-                        let dt: Date | null = null;
-                        if (typeof raw === 'string' && raw.trim()) {
-                          const s = raw.trim();
-                          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-                            const [y, m, d] = s.split('-').map(Number);
-                            dt = new Date(y, m - 1, d);
-                          } else {
-                            const p = new Date(s);
-                            if (!Number.isNaN(p.getTime())) dt = p;
-                          }
-                        } else if (raw && typeof raw === 'object') {
-                          const secs = Number(
-                            (raw as { seconds?: number; _seconds?: number }).seconds ??
-                              (raw as { seconds?: number; _seconds?: number })._seconds
-                          );
-                          if (Number.isFinite(secs) && secs > 0) dt = new Date(secs * 1000);
-                        }
-                        if (!dt) return null;
-                        return ` · Uploaded ${dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`;
+                        const label = formatReleasedAgo(t?.createdAt, t?.releaseDate);
+                        return label ? ` · ${label}` : null;
                       })()}
                     </p>
                   </div>
@@ -3785,7 +4189,7 @@ export const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={savingTop5}
                   onClick={handlePublishTop5}
-                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-3 rounded-xl text-xs"
+                  className="w-full zed-btn-gold font-extrabold py-3 rounded-full text-xs"
                 >
                   {savingTop5 ? 'Publishing Top 5...' : 'Publish Top 5 Songs of the Week'}
                 </button>
@@ -3794,48 +4198,28 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="ios-card p-6 space-y-3">
-            <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+            <h4 className="font-display font-extrabold text-base text-white">
               Live Automated Weekly Contenders
             </h4>
-            <div className="divide-y divide-[#DCE6F2]">
+            <div className="divide-y divide-white/10">
               {computedWeeklyRankings.slice(0, 10).map((item, i) => {
                 const t = masterTracks.find((m) => m.id === item.trackId);
-                const raw = t?.createdAt || t?.releaseDate;
-                let dt: Date | null = null;
-                if (typeof raw === 'string' && raw.trim()) {
-                  const s = raw.trim();
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-                    const [y, m, d] = s.split('-').map(Number);
-                    dt = new Date(y, m - 1, d);
-                  } else {
-                    const p = new Date(s);
-                    if (!Number.isNaN(p.getTime())) dt = p;
-                  }
-                } else if (raw && typeof raw === 'object') {
-                  const secs = Number(
-                    (raw as { seconds?: number; _seconds?: number }).seconds ??
-                      (raw as { seconds?: number; _seconds?: number })._seconds
-                  );
-                  if (Number.isFinite(secs) && secs > 0) dt = new Date(secs * 1000);
-                }
-                const uploadedLabel = dt
-                  ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-                  : '';
+                const uploadedLabel = formatReleasedAgo(t?.createdAt, t?.releaseDate);
                 return (
                 <div key={item.trackId} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-6 text-center font-extrabold text-[#236BCE] tabular-nums">#{i + 1}</span>
-                    <SmartImage src={item.coverUrl} alt={item.title} fallbackType="music" fallbackLabel={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />
+                    <span className="w-6 text-center font-extrabold text-[#FACC15] tabular-nums">#{i + 1}</span>
+                    <SmartImage src={item.coverUrl} alt={item.title} fallbackType="music" fallbackLabel={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0 border border-white/10" />
                     <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">{item.title}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">
+                      <p className="font-bold text-white truncate">{item.title}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
                         {item.artistName}
-                        {uploadedLabel ? ` · Uploaded ${uploadedLabel}` : ''}
+                        {uploadedLabel ? ` · ${uploadedLabel}` : ''}
                       </p>
                     </div>
                   </div>
-                  <div className="text-right tabular-nums shrink-0 text-[11px] text-[#5A6B82]">
-                    <p className="font-bold text-[#071B3A]">{item.weeklyStreams} wk plays</p>
+                  <div className="text-right tabular-nums shrink-0 text-[11px] text-zinc-400">
+                    <p className="font-bold text-zinc-200">{item.weeklyStreams} wk plays</p>
                     <p>{item.uniqueListeners} listeners · {item.weeklyLikes} likes</p>
                   </div>
                 </div>
@@ -3849,12 +4233,12 @@ export const AdminDashboard: React.FC = () => {
       {/* ADVERTISING & ANALYTICS DASHBOARD */}
       {tab === 'ads' && (
         <div className="space-y-6">
-          <div className="ios-card p-4 bg-gradient-to-r from-[#071B3A] to-[#102D52] text-white flex flex-wrap items-center justify-between gap-3">
+          <div className="ios-card p-4 zed-discover-gradient text-white flex flex-wrap items-center justify-between gap-3 border border-white/15">
             <div className="space-y-0.5">
-              <p className="text-xs font-extrabold flex items-center gap-1.5 text-[#8FB8FF]">
+              <p className="text-xs font-extrabold flex items-center gap-1.5 text-[#C8F900]">
                 <Sparkles className="w-3.5 h-3.5" /> Adsterra Integration Settings
               </p>
-              <p className="text-xs text-blue-100/85">
+              <p className="text-xs text-white/90">
                 {adminSettings.adsterraConfig?.enabled
                   ? `Active on Home Hero, Music, Videos, Podcasts & Between Listings${adminSettings.adsterraConfig.publisherId ? ` · Publisher ${adminSettings.adsterraConfig.publisherId}` : ''}`
                   : 'Configure Adsterra Publisher ID, Ad Unit / Zone IDs, and complete HTML/JS ad codes below.'}
@@ -3865,7 +4249,7 @@ export const AdminDashboard: React.FC = () => {
               onClick={() => {
                 document.getElementById('adsterra-integration-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
-              className="px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-xs font-bold shrink-0 transition-colors"
+              className="px-4 py-2 rounded-full zed-btn-gold text-xs font-extrabold shrink-0 transition-colors"
             >
               Configure Adsterra Settings
             </button>
@@ -3873,24 +4257,24 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Total Impressions</span>
-              <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Total Impressions</span>
+              <h4 className="text-2xl font-extrabold text-white mt-1 tabular-nums">
                 {formatCompactMetric(totalAdImpressions)}
               </h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Total Clicks</span>
-              <h4 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Total Clicks</span>
+              <h4 className="text-2xl font-extrabold text-[#C8F900] mt-1 tabular-nums">
                 {formatCompactMetric(totalAdClicks)}
               </h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Average CTR</span>
-              <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{overallCtr}%</h4>
+              <span className="text-xs text-zinc-400 font-semibold">Average CTR</span>
+              <h4 className="text-2xl font-extrabold text-white mt-1 tabular-nums">{overallCtr}%</h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Active Campaigns</span>
-              <h4 className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Active Campaigns</span>
+              <h4 className="text-2xl font-extrabold text-emerald-300 mt-1 tabular-nums">
                 {advertisements.filter((a) => a.active).length} / {advertisements.length}
               </h4>
             </div>
@@ -3899,15 +4283,15 @@ export const AdminDashboard: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form onSubmit={handleSaveAd} className="ios-card p-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <Code2 className="w-4 h-4 text-[#236BCE]" />
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Code2 className="w-4 h-4 text-[#C8F900]" />
                   {editingAdId ? 'Edit Advertisement Campaign' : 'Create Ad / Code Placement'}
                 </h3>
                 {editingAdId && (
                   <button
                     type="button"
                     onClick={resetAdForm}
-                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                    className="text-xs font-bold text-[#C8F900] hover:underline"
                   >
                     Cancel Edit
                   </button>
@@ -3919,7 +4303,7 @@ export const AdminDashboard: React.FC = () => {
                 value={adTitle}
                 onChange={(e) => setAdTitle(e.target.value)}
                 placeholder="Campaign Title"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 required
               />
               <input
@@ -3927,12 +4311,12 @@ export const AdminDashboard: React.FC = () => {
                 value={adDescription}
                 onChange={(e) => setAdDescription(e.target.value)}
                 placeholder="Promotional copy / tagline (optional)"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Provider</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Provider</label>
                   <select
                     value={adProvider}
                     onChange={(e) => {
@@ -3942,54 +4326,54 @@ export const AdminDashboard: React.FC = () => {
                         setAdPublisherId(adminSettings.adsterraPublisherId);
                       }
                     }}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="Direct">Direct Sponsor</option>
-                    <option value="Adsterra">Adsterra</option>
-                    <option value="AdMaven">AdMaven</option>
-                    <option value="HilltopAds">HilltopAds</option>
-                    <option value="AdMob">AdMob</option>
-                    <option value="Google Ads">Google Ads</option>
-                    <option value="Google AdSense">Google AdSense</option>
-                    <option value="Custom Ad Network">Custom Ad Network</option>
+                    <option value="Direct" className="bg-[#151520] text-white">Direct Sponsor</option>
+                    <option value="Adsterra" className="bg-[#151520] text-white">Adsterra</option>
+                    <option value="AdMaven" className="bg-[#151520] text-white">AdMaven</option>
+                    <option value="HilltopAds" className="bg-[#151520] text-white">HilltopAds</option>
+                    <option value="AdMob" className="bg-[#151520] text-white">AdMob</option>
+                    <option value="Google Ads" className="bg-[#151520] text-white">Google Ads</option>
+                    <option value="Google AdSense" className="bg-[#151520] text-white">Google AdSense</option>
+                    <option value="Custom Ad Network" className="bg-[#151520] text-white">Custom Ad Network</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Creative Type</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Creative Type</label>
                   <select
                     value={adMediaType}
                     onChange={(e) => setAdMediaType(e.target.value as 'image' | 'video' | 'html' | 'script')}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="image">Image Banner</option>
-                    <option value="video">Promo Video</option>
-                    <option value="html">Custom HTML Ad</option>
-                    <option value="script">Ad Network Script</option>
+                    <option value="image" className="bg-[#151520] text-white">Image Banner</option>
+                    <option value="video" className="bg-[#151520] text-white">Promo Video</option>
+                    <option value="html" className="bg-[#151520] text-white">Custom HTML Ad</option>
+                    <option value="script" className="bg-[#151520] text-white">Ad Network Script</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Ad Format</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Ad Format</label>
                   <select
                     value={adFormat}
                     onChange={(e) => setAdFormat(e.target.value as AdvertisementFormat)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="banner">Banner Ad</option>
-                    <option value="native_banner">Adsterra Native Banner</option>
-                    <option value="social_bar">Adsterra Social Bar</option>
-                    <option value="popunder">Popunder (All Video Sections &amp; Download Buttons)</option>
-                    <option value="direct_link">Adsterra Direct Link</option>
-                    <option value="display">Display Ad</option>
-                    <option value="responsive">Responsive Ad</option>
-                    <option value="native">Native Ad</option>
-                    <option value="video">Video Ad</option>
-                    <option value="interstitial">Interstitial Ad</option>
-                    <option value="promotional_banner">Promotional Banner</option>
-                    <option value="sponsored_content">Sponsored Content</option>
-                    <option value="custom_html">Custom HTML</option>
-                    <option value="ad_network_script">Ad Network Script</option>
+                    <option value="banner" className="bg-[#151520] text-white">Banner Ad</option>
+                    <option value="native_banner" className="bg-[#151520] text-white">Adsterra Native Banner</option>
+                    <option value="social_bar" className="bg-[#151520] text-white">Adsterra Social Bar</option>
+                    <option value="popunder" className="bg-[#151520] text-white">Popunder (All Video Sections &amp; Download Buttons)</option>
+                    <option value="direct_link" className="bg-[#151520] text-white">Adsterra Direct Link</option>
+                    <option value="display" className="bg-[#151520] text-white">Display Ad</option>
+                    <option value="responsive" className="bg-[#151520] text-white">Responsive Ad</option>
+                    <option value="native" className="bg-[#151520] text-white">Native Ad</option>
+                    <option value="video" className="bg-[#151520] text-white">Video Ad</option>
+                    <option value="interstitial" className="bg-[#151520] text-white">Interstitial Ad</option>
+                    <option value="promotional_banner" className="bg-[#151520] text-white">Promotional Banner</option>
+                    <option value="sponsored_content" className="bg-[#151520] text-white">Sponsored Content</option>
+                    <option value="custom_html" className="bg-[#151520] text-white">Custom HTML</option>
+                    <option value="ad_network_script" className="bg-[#151520] text-white">Ad Network Script</option>
                   </select>
                 </div>
               </div>
@@ -4004,9 +4388,9 @@ export const AdminDashboard: React.FC = () => {
                 adMediaType === 'script' ||
                 adMediaType === 'html' ||
                 Boolean(adZoneId)) && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#EDF3FC]/60 border border-[#DCE6F2] rounded-xl p-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#151520] border border-white/10 rounded-xl p-2.5">
                   <div>
-                    <label className="text-[10px] font-bold text-[#071B3A] block mb-0.5">
+                    <label className="text-[10px] font-bold text-zinc-200 block mb-0.5">
                       Publisher ID (optional)
                     </label>
                     <input
@@ -4015,11 +4399,11 @@ export const AdminDashboard: React.FC = () => {
                       value={adPublisherId}
                       onChange={(e) => setAdPublisherId(e.target.value)}
                       placeholder={adminSettings.adsterraPublisherId || 'Adsterra Publisher ID'}
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] font-bold text-[#071B3A] block mb-0.5">
+                    <label className="text-[10px] font-bold text-zinc-200 block mb-0.5">
                       Ad Unit / Zone ID
                     </label>
                     <input
@@ -4028,7 +4412,7 @@ export const AdminDashboard: React.FC = () => {
                       value={adZoneId}
                       onChange={(e) => setAdZoneId(e.target.value)}
                       placeholder="Adsterra Zone / Unit Key ID"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                      className="w-full bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
@@ -4036,60 +4420,60 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-1">
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Placement Zone</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Placement Zone</label>
                   <select
                     value={adPlacement}
                     onChange={(e) => setAdPlacement(e.target.value as AdvertisementPlacement)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="all_placements">Everywhere (All Video, Music &amp; Feed Zones)</option>
-                    <option value="video_player_below">Video Player: Below Playing Video</option>
-                    <option value="music_player_art">Music Player: Track Artwork</option>
-                    <option value="home_above">Home: Above Content</option>
-                    <option value="homepage_hero">Home: Hero Banner</option>
-                    <option value="home_below_featured">Home: Below Featured Artists</option>
-                    <option value="home_between_sections">Home: Between Sections</option>
-                    <option value="home_between_collections">Home: Between Collections</option>
-                    <option value="music">Music: Top Banner</option>
-                    <option value="music_between_albums">Music: Between Albums</option>
-                    <option value="music_discovery">Music: Discovery</option>
-                    <option value="videos">Videos: Top Banner</option>
-                    <option value="videos_between_collections">Videos: Between Sections</option>
-                    <option value="videos_discovery">Videos: Discovery</option>
-                    <option value="podcasts">Podcasts: Page</option>
-                    <option value="podcasts_between_collections">Podcasts: Between Shows</option>
-                    <option value="artists_discovery">Artists: Directory</option>
-                    <option value="artist_profile">Artists: Profile</option>
-                    <option value="search">Search: Top</option>
-                    <option value="search_between_groups">Search: Between Results</option>
-                    <option value="library">Library Page</option>
-                    <option value="between_collections">Feed / Between Collections</option>
-                    <option value="promotional_banner">Global Bottom Banner</option>
+                    <option value="all_placements" className="bg-[#151520] text-white">Everywhere (All Video, Music &amp; Feed Zones)</option>
+                    <option value="video_player_below" className="bg-[#151520] text-white">Video Player: Below Playing Video</option>
+                    <option value="music_player_art" className="bg-[#151520] text-white">Music Player: Track Artwork</option>
+                    <option value="home_above" className="bg-[#151520] text-white">Home: Above Content</option>
+                    <option value="homepage_hero" className="bg-[#151520] text-white">Home: Hero Banner</option>
+                    <option value="home_below_featured" className="bg-[#151520] text-white">Home: Below Featured Artists</option>
+                    <option value="home_between_sections" className="bg-[#151520] text-white">Home: Between Sections</option>
+                    <option value="home_between_collections" className="bg-[#151520] text-white">Home: Between Collections</option>
+                    <option value="music" className="bg-[#151520] text-white">Music: Top Banner</option>
+                    <option value="music_between_albums" className="bg-[#151520] text-white">Music: Between Albums</option>
+                    <option value="music_discovery" className="bg-[#151520] text-white">Music: Discovery</option>
+                    <option value="videos" className="bg-[#151520] text-white">Videos: Top Banner</option>
+                    <option value="videos_between_collections" className="bg-[#151520] text-white">Videos: Between Sections</option>
+                    <option value="videos_discovery" className="bg-[#151520] text-white">Videos: Discovery</option>
+                    <option value="podcasts" className="bg-[#151520] text-white">Podcasts: Page</option>
+                    <option value="podcasts_between_collections" className="bg-[#151520] text-white">Podcasts: Between Shows</option>
+                    <option value="artists_discovery" className="bg-[#151520] text-white">Artists: Directory</option>
+                    <option value="artist_profile" className="bg-[#151520] text-white">Artists: Profile</option>
+                    <option value="search" className="bg-[#151520] text-white">Search: Top</option>
+                    <option value="search_between_groups" className="bg-[#151520] text-white">Search: Between Results</option>
+                    <option value="library" className="bg-[#151520] text-white">Library Page</option>
+                    <option value="between_collections" className="bg-[#151520] text-white">Feed / Between Collections</option>
+                    <option value="promotional_banner" className="bg-[#151520] text-white">Global Bottom Banner</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Priority Weight</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Priority Weight</label>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     value={adPriority}
                     onChange={(e) => setAdPriority(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Device Targeting</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Device Targeting</label>
                   <select
                     value={adDeviceTargeting}
                     onChange={(e) => setAdDeviceTargeting(e.target.value as DeviceTargeting)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="all">All Devices</option>
-                    <option value="mobile">Mobile Only</option>
-                    <option value="desktop">Desktop Only</option>
+                    <option value="all" className="bg-[#151520] text-white">All Devices</option>
+                    <option value="mobile" className="bg-[#151520] text-white">Mobile Only</option>
+                    <option value="desktop" className="bg-[#151520] text-white">Desktop Only</option>
                   </select>
                 </div>
               </div>
@@ -4097,13 +4481,13 @@ export const AdminDashboard: React.FC = () => {
               {(adMediaType === 'html' || adMediaType === 'script') ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-[#071B3A]">
+                    <label className="text-xs font-bold text-zinc-200">
                       Any Ad HTML / Ad Network Script Code (Live Real-Time)
                     </label>
                     <button
                       type="button"
                       onClick={() => setShowAdPreview((p) => !p)}
-                      className="text-[11px] font-bold text-[#236BCE] inline-flex items-center gap-1 hover:underline"
+                      className="text-[11px] font-bold text-[#C8F900] inline-flex items-center gap-1 hover:underline"
                     >
                       <Eye className="w-3.5 h-3.5" /> {showAdPreview ? 'Hide Preview' : 'Live Preview'}
                     </button>
@@ -4113,11 +4497,11 @@ export const AdminDashboard: React.FC = () => {
                     onChange={(e) => setAdCode(e.target.value)}
                     rows={5}
                     placeholder="Paste ANY Adsterra, Google AdSense, Monetag, PropellerAds, iframe, or custom HTML/JS ad tag — updates live across videos, music player artwork, and feeds..."
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                   {showAdPreview && adCode.trim() && (
-                    <div className="border border-[#236BCE]/30 rounded-2xl overflow-hidden bg-white">
-                      <div className="px-3 py-1.5 bg-[#EDF3FC] text-[10px] font-bold text-[#071B3A]">
+                    <div className="border border-[#C8F900]/30 rounded-2xl overflow-hidden bg-[#0B0B12]">
+                      <div className="px-3 py-1.5 bg-[#151520] text-[10px] font-bold text-zinc-200 border-b border-white/10">
                         Sandboxed Preview ({adFormat})
                       </div>
                       <SandboxedAdCodeFrame adCode={adCode} title={adTitle || 'Preview'} adFormat={adFormat} />
@@ -4131,9 +4515,9 @@ export const AdminDashboard: React.FC = () => {
                     value={adTargetUrl}
                     onChange={(e) => setAdTargetUrl(e.target.value)}
                     placeholder="Target Destination URL (https://...)"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
-                  <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold cursor-pointer">
+                  <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-3 text-center text-xs font-bold text-zinc-200 cursor-pointer">
                     {adCreativeFile
                       ? adCreativeFile.name
                       : adMediaType === 'video'
@@ -4158,46 +4542,46 @@ export const AdminDashboard: React.FC = () => {
                 value={adTargetSections}
                 onChange={(e) => setAdTargetSections(e.target.value)}
                 placeholder="Target Sections (optional, comma-separated: trending_music, popular_albums)"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Start Date</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Start Date</label>
                   <input
                     type="date"
                     value={adStartDate}
                     onChange={(e) => setAdStartDate(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2 py-1.5 text-xs"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">End Date</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">End Date</label>
                   <input
                     type="date"
                     value={adEndDate}
                     onChange={(e) => setAdEndDate(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2 py-1.5 text-xs"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Freq (hrs)</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Freq (hrs)</label>
                   <input
                     type="number"
                     min={0}
                     value={adFreqHours}
                     onChange={(e) => setAdFreqHours(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2 py-1.5 text-xs"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Max / Session</label>
+                  <label className="text-[10px] font-bold text-zinc-400 block mb-0.5">Max / Session</label>
                   <input
                     type="number"
                     min={1}
                     value={adMaxSession}
                     onChange={(e) => setAdMaxSession(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2 py-1.5 text-xs"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
@@ -4205,7 +4589,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="submit"
                 disabled={adSubmitting}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+                className="w-full zed-btn-gold font-extrabold py-2.5 rounded-full text-xs transition-colors"
               >
                 {adSubmitting
                   ? 'Saving Advertisement...'
@@ -4216,22 +4600,22 @@ export const AdminDashboard: React.FC = () => {
             </form>
 
             <div className="ios-card p-6 space-y-4">
-              <h3 className="font-display font-extrabold text-base text-[#071B3A]">
+              <h3 className="font-display font-extrabold text-base text-white">
                 All Campaigns ({advertisements.length})
               </h3>
-              <div className="divide-y divide-[#DCE6F2] max-h-[460px] overflow-y-auto">
+              <div className="divide-y divide-white/10 max-h-[460px] overflow-y-auto">
                 {advertisements.map((ad) => {
                   const ctr = ad.impressions > 0 ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
                   return (
                     <div key={ad.id} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#071B3A] truncate">
+                        <p className="text-xs font-bold text-white truncate">
                           {ad.title} ·{' '}
-                          <span className="uppercase text-[10px] text-[#236BCE]">
+                          <span className="uppercase text-[10px] text-[#C8F900]">
                             {ad.adFormat || ad.mediaType}
                           </span>
                         </p>
-                        <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                        <p className="text-[11px] text-zinc-400 tabular-nums">
                           {ad.provider} · {ad.placement}
                           {ad.zoneId ? ` · Zone ${ad.zoneId}` : ''} · P{ad.priority ?? 0} · {ad.deviceTargeting || 'all'} ·{' '}
                           {ad.impressions} impr · {ad.clicks} clicks ({ctr}% CTR)
@@ -4241,7 +4625,7 @@ export const AdminDashboard: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => startEditAd(ad)}
-                          className="p-1.5 text-[#5A6B82] hover:text-[#236BCE]"
+                          className="p-1.5 text-zinc-400 hover:text-[#C8F900]"
                           title="Edit Ad"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
@@ -4256,8 +4640,10 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to toggle advertisement status.');
                             }
                           }}
-                          className={`px-3 py-1 rounded-xl text-xs font-bold ${
-                            ad.active ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                          className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                            ad.active
+                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                              : 'bg-white/10 border-white/15 text-zinc-400'
                           }`}
                         >
                           {ad.active ? 'Active' : 'Paused'}
@@ -4272,7 +4658,7 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to delete advertisement.');
                             }
                           }}
-                          className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
+                          className="p-1.5 text-zinc-400 hover:text-rose-400"
                           title="Delete Ad"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -4284,13 +4670,13 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               {adAnalyticsEvents.length > 0 && (
-                <div className="pt-3 border-t border-[#DCE6F2]">
-                  <p className="text-[11px] font-bold text-[#5A6B82] mb-1.5">Recent Telemetry Events</p>
+                <div className="pt-3 border-t border-white/10">
+                  <p className="text-[11px] font-bold text-zinc-400 mb-1.5">Recent Telemetry Events</p>
                   <div className="space-y-1 max-h-32 overflow-y-auto">
                     {adAnalyticsEvents.slice(0, 10).map((ev) => (
-                      <div key={ev.id} className="flex justify-between text-[11px] text-[#142238]">
+                      <div key={ev.id} className="flex justify-between text-[11px] text-zinc-200">
                         <span className="truncate">{ev.adTitle || ev.adId}</span>
-                        <span className="font-bold capitalize text-[#236BCE] shrink-0">
+                        <span className="font-bold capitalize text-[#C8F900] shrink-0">
                           {ev.eventType} ({ev.placement})
                         </span>
                       </div>
@@ -4310,69 +4696,69 @@ export const AdminDashboard: React.FC = () => {
         <form onSubmit={handleSaveBranding} className="ios-card p-6 md:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Palette className="w-5 h-5 text-[#236BCE]" /> Brand Identity, Logos, SEO &amp; Social Links
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Palette className="w-5 h-5 text-[#C8F900]" /> Brand Identity, Logos, SEO &amp; Social Links
               </h3>
-              <p className="text-xs text-[#5A6B82]">
-                Upload custom platform logo, favicon, hero banner, background image, and configure SEO metadata, social links, and iOS Navy colors live.
+              <p className="text-xs text-zinc-400">
+                Upload custom platform logo, favicon, hero banner, background image, and configure SEO metadata, social links, and Obsidian Lime colors live.
               </p>
             </div>
             <button
               type="button"
               onClick={() => {
-                setPrimaryColor('#071B3A');
-                setSecondaryColor('#102D52');
-                setAccentColor('#236BCE');
+                setPrimaryColor('#05050A');
+                setSecondaryColor('#11111A');
+                setAccentColor('#C8F900');
               }}
-              className="text-xs font-bold text-[#236BCE] hover:underline"
+              className="text-xs font-bold text-[#C8F900] hover:underline"
             >
-              Reset iOS Navy Colors
+              Reset Obsidian Lime Colors
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">App Name</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">App Name</label>
               <input
                 type="text"
                 value={appName}
                 onChange={(e) => setAppName(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Tagline / Subtitle</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Tagline / Subtitle</label>
               <input
                 type="text"
                 value={appDescription}
                 onChange={(e) => setAppDescription(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Top Announcement Bar (Optional)</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Top Announcement Bar (Optional)</label>
               <input
                 type="text"
                 value={announcementText}
                 onChange={(e) => setAnnouncementText(e.target.value)}
                 placeholder="e.g. New Podcast Episode Live Now!"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#071B3A]">Primary Navy</span>
-              <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
+            <div className="bg-[#151520] rounded-2xl p-3 border border-white/10 flex items-center justify-between">
+              <span className="text-xs font-bold text-zinc-200">Primary Backdrop</span>
+              <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer bg-transparent" />
             </div>
-            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#071B3A]">Secondary Navy</span>
-              <input type="color" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
+            <div className="bg-[#151520] rounded-2xl p-3 border border-white/10 flex items-center justify-between">
+              <span className="text-xs font-bold text-zinc-200">Secondary Surface</span>
+              <input type="color" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer bg-transparent" />
             </div>
-            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#071B3A]">Royal Blue Accent</span>
-              <input type="color" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
+            <div className="bg-[#151520] rounded-2xl p-3 border border-white/10 flex items-center justify-between">
+              <span className="text-xs font-bold text-zinc-200">Electric Lime Accent</span>
+              <input type="color" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer bg-transparent" />
             </div>
           </div>
 
@@ -4387,25 +4773,25 @@ export const AdminDashboard: React.FC = () => {
             ).map((asset) => {
               const isBusy = uploadingBrandingAsset === asset.field;
               return (
-                <div key={asset.field} className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-2 text-center">
-                  <p className="text-xs font-bold text-[#071B3A]">{asset.label}</p>
+                <div key={asset.field} className="bg-[#151520] rounded-2xl p-4 border border-white/10 space-y-2 text-center">
+                  <p className="text-xs font-bold text-white">{asset.label}</p>
                   {asset.val &&
                     (asset.isIcon ? (
                       <img
                         src={asset.val}
                         alt={asset.label}
-                        className="w-14 h-14 mx-auto rounded-xl object-contain bg-[#071B3A] p-1 border border-[#DCE6F2]"
+                        className="w-14 h-14 mx-auto rounded-xl object-contain bg-[#05050A] p-1 border border-white/15"
                       />
                     ) : (
                       <SmartImage
                         src={asset.val}
                         alt={asset.label}
                         fallbackType="banner"
-                        className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]"
+                        className="w-14 h-14 mx-auto rounded-xl object-cover border border-white/15"
                       />
                     ))}
                   <label
-                    className={`block bg-white border border-[#DCE6F2] hover:border-[#236BCE] rounded-xl py-2 px-3 text-[11px] font-bold text-[#071B3A] ${
+                    className={`block bg-[#0B0B12] border border-white/15 hover:border-[#C8F900] rounded-full py-2 px-3 text-[11px] font-bold text-white ${
                       isBusy ? 'opacity-60 cursor-wait' : 'cursor-pointer'
                     }`}
                   >
@@ -4432,7 +4818,7 @@ export const AdminDashboard: React.FC = () => {
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleAssetClear(asset.field, asset.setter, asset.label)}
-                      className="text-[11px] font-semibold text-[#5A6B82] hover:text-[#071B3A] disabled:opacity-50"
+                      className="text-[11px] font-semibold text-zinc-400 hover:text-white disabled:opacity-50"
                     >
                       Clear
                     </button>
@@ -4442,103 +4828,103 @@ export const AdminDashboard: React.FC = () => {
             })}
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
-            <p className="text-xs font-bold text-[#071B3A]">SEO &amp; OpenGraph Search Metadata</p>
+          <div className="space-y-3 pt-2 border-t border-white/10">
+            <p className="text-xs font-bold text-white">SEO &amp; OpenGraph Search Metadata</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Page Title Override (max 120 chars)</label>
+                <label className="block text-[11px] text-zinc-400 mb-1">SEO Page Title Override (max 120 chars)</label>
                 <input
                   type="text"
                   maxLength={120}
                   value={seoMetaTitle}
                   onChange={(e) => setSeoMetaTitle(e.target.value)}
                   placeholder="Zedvevo — Zambian Music, Videos, Podcasts & Creators"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Keywords (comma-separated)</label>
+                <label className="block text-[11px] text-zinc-400 mb-1">SEO Keywords (comma-separated)</label>
                 <input
                   type="text"
                   maxLength={300}
                   value={seoKeywords}
                   onChange={(e) => setSeoKeywords(e.target.value)}
                   placeholder="Zedvevo, Zambian music, Afro music, Lusaka podcasts, ZedvevoVideos"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Meta Description (max 320 chars)</label>
+              <label className="block text-[11px] text-zinc-400 mb-1">SEO Meta Description (max 320 chars)</label>
               <textarea
                 rows={2}
                 maxLength={320}
                 value={seoMetaDescription}
                 onChange={(e) => setSeoMetaDescription(e.target.value)}
                 placeholder="Discover Zambian & African music, music videos, podcasts, and creators on Zedvevo."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 resize-none focus:outline-none focus:border-[#C8F900]"
               />
             </div>
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
-            <p className="text-xs font-bold text-[#071B3A]">Official Social Media Links</p>
+          <div className="space-y-3 pt-2 border-t border-white/10">
+            <p className="text-xs font-bold text-white">Official Social Media Links</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <input
                 type="url"
                 value={socialWebsite}
                 onChange={(e) => setSocialWebsite(e.target.value)}
                 placeholder="Website (https://zedvevo.xyz)"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="url"
                 value={socialYoutube}
                 onChange={(e) => setSocialYoutube(e.target.value)}
                 placeholder="YouTube Channel URL"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="url"
                 value={socialInstagram}
                 onChange={(e) => setSocialInstagram(e.target.value)}
                 placeholder="Instagram URL"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="url"
                 value={socialFacebook}
                 onChange={(e) => setSocialFacebook(e.target.value)}
                 placeholder="Facebook Page URL"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="url"
                 value={socialTiktok}
                 onChange={(e) => setSocialTiktok(e.target.value)}
                 placeholder="TikTok URL"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+          <div className="space-y-3 pt-2 border-t border-white/10">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1.5">
+                <p className="text-xs font-bold text-white flex items-center gap-1.5">
                   <MessageCircle className="w-4 h-4 text-[#25D366]" /> WhatsApp Customer Support Floating Button
                 </p>
-                <p className="text-[11px] text-[#5A6B82]">
+                <p className="text-[11px] text-zinc-400">
                   Configure the official support WhatsApp number and pre-filled customer message. Leave the phone number blank to hide the button.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setWhatsappHelpEnabled((v) => !v)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-colors ${
                   whatsappHelpEnabled
-                    ? 'bg-[#25D366] text-white'
-                    : 'bg-[#F5F7FA] border border-[#DCE6F2] text-[#5A6B82]'
+                    ? 'bg-[#25D366] text-[#05050A]'
+                    : 'bg-white/10 border border-white/15 text-zinc-400'
                 }`}
               >
                 {whatsappHelpEnabled ? 'BUTTON VISIBLE' : 'BUTTON HIDDEN'}
@@ -4546,7 +4932,7 @@ export const AdminDashboard: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-[#5A6B82] mb-1">
+                <label className="block text-[11px] text-zinc-400 mb-1">
                   Support WhatsApp Number (international format, e.g. +260...)
                 </label>
                 <input
@@ -4554,50 +4940,50 @@ export const AdminDashboard: React.FC = () => {
                   value={whatsappNumber}
                   onChange={(e) => setWhatsappNumber(e.target.value)}
                   placeholder="+260..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#5A6B82] mb-1">Accessible Label</label>
+                <label className="block text-[11px] text-zinc-400 mb-1">Accessible Label</label>
                 <input
                   type="text"
                   maxLength={60}
                   value={whatsappHelpLabel}
                   onChange={(e) => setWhatsappHelpLabel(e.target.value)}
                   placeholder="WhatsApp Support"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-[11px] text-[#5A6B82] mb-1">Default Pre-filled Customer Message</label>
+              <label className="block text-[11px] text-zinc-400 mb-1">Default Pre-filled Customer Message</label>
               <textarea
                 rows={2}
                 maxLength={320}
                 value={whatsappHelpMessage}
                 onChange={(e) => setWhatsappHelpMessage(e.target.value)}
                 placeholder="Hello Zedvevo Support, I need assistance with the Zedvevo platform."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 resize-none focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             {whatsappNumber.replace(/\D/g, '').length >= 7 && (
-              <p className="text-[11px] text-emerald-700 font-semibold">
+              <p className="text-[11px] text-emerald-300 font-semibold">
                 Live link ready: https://wa.me/{whatsappNumber.replace(/\D/g, '')}
               </p>
             )}
           </div>
 
           <div className="space-y-2">
-            <p className="text-xs font-bold text-[#071B3A]">Navigation Labels</p>
+            <p className="text-xs font-bold text-white">Navigation Labels</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-3">
               {(['home', 'music', 'videos', 'podcasts', 'artists', 'upload', 'library', 'profile'] as const).map((key) => (
                 <div key={key}>
-                  <label className="text-[11px] text-[#5A6B82] capitalize block mb-1">{key}</label>
+                  <label className="text-[11px] text-zinc-400 capitalize block mb-1">{key}</label>
                   <input
                     type="text"
                     value={navLabels[key] || ''}
                     onChange={(e) => setNavLabels((prev) => ({ ...prev, [key]: e.target.value }))}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               ))}
@@ -4607,7 +4993,7 @@ export const AdminDashboard: React.FC = () => {
           <button
             type="submit"
             disabled={brandingSaving}
-            className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-xl text-xs shadow-md"
+            className="zed-btn-gold disabled:opacity-60 font-extrabold px-6 py-3 rounded-full text-xs shadow-md transition-colors"
           >
             {brandingSaving ? 'Saving Branding & SEO...' : 'Save Branding, SEO & Appearance'}
           </button>
@@ -4620,8 +5006,8 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-base text-[#071B3A]">Home Views &amp; Hero Slide Banner Visibility</h3>
-                <p className="text-xs text-[#5A6B82]">
+                <h3 className="font-bold text-base text-white">Home Views &amp; Hero Slide Banner Visibility</h3>
+                <p className="text-xs text-zinc-400">
                   Instantly toggle ON or OFF the Hero Slide Banner and the Home Views displayed directly down below it.
                 </p>
               </div>
@@ -4643,7 +5029,7 @@ export const AdminDashboard: React.FC = () => {
                     setVisibilitySaving(false);
                   }
                 }}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold px-4 py-2 rounded-xl"
+                className="zed-btn-gold disabled:opacity-60 text-xs font-extrabold px-4 py-2 rounded-full transition-colors"
               >
                 {visibilitySaving ? 'Saving...' : 'Save Visibility Toggles'}
               </button>
@@ -4669,16 +5055,16 @@ export const AdminDashboard: React.FC = () => {
                   setter: setSysShowMostViewedHome,
                 },
               ].map((item) => (
-                <div key={item.label} className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] flex items-center justify-between gap-3">
+                <div key={item.label} className="p-3.5 rounded-2xl bg-[#151520] border border-white/10 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-[#071B3A]">{item.label}</p>
-                    <p className="text-[11px] text-[#5A6B82] truncate">{item.desc}</p>
+                    <p className="text-xs font-extrabold text-white">{item.label}</p>
+                    <p className="text-[11px] text-zinc-400 truncate">{item.desc}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => item.setter(!item.value)}
-                    className={`px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 ${
-                      item.value ? 'bg-emerald-600 text-white' : 'bg-white border border-[#DCE6F2] text-[#5A6B82]'
+                    className={`px-3.5 py-1 rounded-full text-xs font-extrabold shrink-0 ${
+                      item.value ? 'zed-btn-gold' : 'bg-white/10 border border-white/15 text-zinc-400'
                     }`}
                   >
                     {item.value ? 'ON' : 'OFF'}
@@ -4691,7 +5077,7 @@ export const AdminDashboard: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="ios-card p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#071B3A]">Homepage Section Order & Visibility</h3>
+              <h3 className="font-bold text-base text-white">Homepage Section Order & Visibility</h3>
               <button
                 type="button"
                 disabled={layoutSaving}
@@ -4706,14 +5092,14 @@ export const AdminDashboard: React.FC = () => {
                     setLayoutSaving(false);
                   }
                 }}
-                className="bg-[#236BCE] disabled:opacity-60 text-white text-xs font-bold px-4 py-2 rounded-xl"
+                className="zed-btn-gold disabled:opacity-60 text-xs font-extrabold px-4 py-2 rounded-full transition-colors"
               >
                 {layoutSaving ? 'Saving...' : 'Save Layout'}
               </button>
             </div>
             <div className="space-y-2">
               {sections.map((sec, idx) => (
-                <div key={sec.id} className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center gap-2">
+                <div key={sec.id} className="bg-[#151520] rounded-2xl p-3 border border-white/10 flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={sec.enabled}
@@ -4722,7 +5108,7 @@ export const AdminDashboard: React.FC = () => {
                         prev.map((s, i) => (i === idx ? { ...s, enabled: e.target.checked } : s))
                       )
                     }
-                    className="accent-[#236BCE]"
+                    className="accent-[#C8F900]"
                   />
                   <input
                     type="text"
@@ -4732,13 +5118,13 @@ export const AdminDashboard: React.FC = () => {
                         prev.map((s, i) => (i === idx ? { ...s, title: e.target.value } : s))
                       )
                     }
-                    className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold text-[#071B3A]"
+                    className="flex-1 bg-[#0B0B12] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                   <button
                     type="button"
                     disabled={idx === 0}
                     onClick={() => moveSection(idx, -1)}
-                    className="p-1.5 rounded-lg bg-white border border-[#DCE6F2] disabled:opacity-40"
+                    className="p-1.5 rounded-lg bg-white/10 border border-white/15 text-white disabled:opacity-40"
                     title="Move Up"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -4747,7 +5133,7 @@ export const AdminDashboard: React.FC = () => {
                     type="button"
                     disabled={idx === sections.length - 1}
                     onClick={() => moveSection(idx, 1)}
-                    className="p-1.5 rounded-lg bg-white border border-[#DCE6F2] disabled:opacity-40"
+                    className="p-1.5 rounded-lg bg-white/10 border border-white/15 text-white disabled:opacity-40"
                     title="Move Down"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
@@ -4759,15 +5145,15 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="space-y-6">
             <form onSubmit={handleCreateBanner} className="ios-card p-6 space-y-3">
-              <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-[#236BCE]" /> Add Hero Banner (Device Image)
+              <h3 className="font-bold text-base text-white flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-[#C8F900]" /> Add Hero Banner (Device Image)
               </h3>
               <input
                 type="text"
                 value={bannerTitle}
                 onChange={(e) => setBannerTitle(e.target.value)}
                 placeholder="Banner Headline"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 required
               />
               <input
@@ -4775,7 +5161,7 @@ export const AdminDashboard: React.FC = () => {
                 value={bannerSubtitle}
                 onChange={(e) => setBannerSubtitle(e.target.value)}
                 placeholder="Subtitle"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <div className="grid grid-cols-2 gap-3">
                 <input
@@ -4783,26 +5169,26 @@ export const AdminDashboard: React.FC = () => {
                   value={bannerBadge}
                   onChange={(e) => setBannerBadge(e.target.value)}
                   placeholder="Badge Label"
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <select
                   value={bannerTarget}
                   onChange={(e) => setBannerTarget(e.target.value as 'home' | 'music' | 'videos' | 'podcasts' | 'feed')}
-                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#C8F900]"
                 >
-                  <option value="home">Home</option>
-                  <option value="music">Music Tab</option>
-                  <option value="videos">Videos Tab</option>
-                  <option value="podcasts">Podcasts Tab</option>
-                  <option value="feed">Feed Tab</option>
+                  <option value="home" className="bg-[#151520] text-white">Home</option>
+                  <option value="music" className="bg-[#151520] text-white">Music Tab</option>
+                  <option value="videos" className="bg-[#151520] text-white">Videos Tab</option>
+                  <option value="podcasts" className="bg-[#151520] text-white">Podcasts Tab</option>
+                  <option value="feed" className="bg-[#151520] text-white">Feed Tab</option>
                 </select>
               </div>
               {bannerPreviewUrl && (
-                <div className="rounded-xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A] h-32">
+                <div className="rounded-xl overflow-hidden border border-white/15 bg-[#05050A] h-32">
                   <img src={bannerPreviewUrl} alt="Banner preview" className="w-full h-full object-cover" />
                 </div>
               )}
-              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold cursor-pointer hover:border-[#236BCE]">
+              <label className="block bg-[#151520] border border-dashed border-white/20 rounded-xl p-3 text-center text-xs font-bold text-zinc-200 cursor-pointer hover:border-[#C8F900]">
                 {bannerFile ? bannerFile.name : 'Select Banner Image From Device'}
                 <input
                   type="file"
@@ -4819,33 +5205,33 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="submit"
                 disabled={bannerCreating}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs"
+                className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 rounded-full text-xs transition-colors"
               >
                 {bannerCreating ? 'Publishing Banner...' : 'Publish Banner'}
               </button>
             </form>
 
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-bold text-base text-[#071B3A]">Active Banners ({heroBanners.length})</h3>
+              <h3 className="font-bold text-base text-white">Active Banners ({heroBanners.length})</h3>
               {heroBanners.map((b) => (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 border-b border-[#DCE6F2] last:border-0">
+                <div key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 border-b border-white/10 last:border-0">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <SmartImage
                       src={b.imageUrl}
                       fallbackSrc={heroStageImg}
                       alt={b.title}
                       fallbackType="banner"
-                      className="w-20 h-12 rounded-lg object-cover shrink-0 border border-[#DCE6F2]"
+                      className="w-20 h-12 rounded-lg object-cover shrink-0 border border-white/10"
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold truncate text-[#071B3A]">{b.title}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">
+                      <p className="text-xs font-bold truncate text-white">{b.title}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
                         {b.badge || 'Banner'} · {b.targetTab} · {b.active ? 'Active' : 'Paused'}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <label className="px-2.5 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold cursor-pointer">
+                    <label className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-bold cursor-pointer">
                       {updatingBannerId === b.id ? 'Uploading...' : 'Replace Image'}
                       <input
                         type="file"
@@ -4880,8 +5266,10 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to toggle banner status.');
                         }
                       }}
-                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
-                        b.active ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                      className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold border ${
+                        b.active
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                          : 'bg-white/10 border-white/15 text-zinc-400'
                       }`}
                     >
                       {b.active ? 'Active' : 'Paused'}
@@ -4896,7 +5284,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to delete banner.');
                         }
                       }}
-                      className="text-[#5A6B82] hover:text-[#071B3A] p-1.5"
+                      className="text-zinc-400 hover:text-rose-400 p-1.5"
                       title="Delete banner"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -4915,35 +5303,35 @@ export const AdminDashboard: React.FC = () => {
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-4">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-[#236BCE]" /> Official Zedvevo Jingle Configuration
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Sliders className="w-5 h-5 text-[#C8F900]" /> Official Zedvevo Jingle Configuration
               </h3>
 
-              <label className="flex items-center gap-2.5 text-xs font-bold text-[#071B3A] cursor-pointer">
+              <label className="flex items-center gap-2.5 text-xs font-bold text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={jingleEnabled}
                   onChange={(e) => setJingleEnabled(e.target.checked)}
-                  className="accent-[#236BCE]"
+                  className="accent-[#C8F900]"
                 />
                 Enable automatic FFmpeg audio jingle mixing on all new uploads
               </label>
 
-              <div className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-3">
+              <div className="bg-[#151520] rounded-2xl p-4 border border-white/10 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#071B3A]">Active Official Jingle File</p>
-                    <p className="text-[11px] text-[#5A6B82] truncate">
+                    <p className="text-xs font-bold text-white">Active Official Jingle File</p>
+                    <p className="text-[11px] text-zinc-400 truncate">
                       {jingleUrl ? jingleName || jingleUrl : 'No jingle audio uploaded yet'}
                     </p>
                   </div>
-                  {jingleUrl && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
+                  {jingleUrl && <CheckCircle2 className="w-5 h-5 text-[#C8F900] shrink-0" />}
                 </div>
 
                 {jingleUrl && <audio controls src={jingleUrl} className="w-full h-10" />}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 px-3 rounded-xl text-xs text-center cursor-pointer">
+                  <label className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold py-2.5 px-3 rounded-full text-xs text-center cursor-pointer">
                     {jingleBusy ? 'Uploading...' : 'Upload Jingle (MP3/WAV)'}
                     <input
                       type="file"
@@ -4956,7 +5344,7 @@ export const AdminDashboard: React.FC = () => {
                     type="button"
                     disabled={jingleBusy}
                     onClick={handleGenerateStarterJingle}
-                    className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 px-3 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+                    className="bg-[#D946EF]/20 hover:bg-[#D946EF]/30 border border-[#D946EF]/40 text-[#F0ABFC] font-bold py-2.5 px-3 rounded-full text-xs inline-flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Generate Official Jingle
                   </button>
@@ -4965,19 +5353,19 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Placement</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Placement</label>
                   <select
                     value={jinglePosition}
                     onChange={(e) => setJinglePosition(e.target.value as 'beginning' | 'end' | 'both')}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="beginning">Beginning (Intro)</option>
-                    <option value="end">End (Outro)</option>
-                    <option value="both">Both (Intro + Outro)</option>
+                    <option value="beginning" className="bg-[#151520] text-white">Beginning (Intro)</option>
+                    <option value="end" className="bg-[#151520] text-white">End (Outro)</option>
+                    <option value="both" className="bg-[#151520] text-white">Both (Intro + Outro)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Start Offset (sec)</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Start Offset (sec)</label>
                   <input
                     type="number"
                     min={0}
@@ -4985,11 +5373,11 @@ export const AdminDashboard: React.FC = () => {
                     step={0.5}
                     value={jingleOffsetSec}
                     onChange={(e) => setJingleOffsetSec(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">
                     Jingle Volume ({Math.round(Number(jingleVolume) * 100)}%)
                   </label>
                   <input
@@ -4999,7 +5387,7 @@ export const AdminDashboard: React.FC = () => {
                     step={0.05}
                     value={jingleVolume}
                     onChange={(e) => setJingleVolume(e.target.value)}
-                    className="w-full accent-[#236BCE] mt-2"
+                    className="w-full accent-[#C8F900] mt-2"
                   />
                 </div>
               </div>
@@ -5025,27 +5413,27 @@ export const AdminDashboard: React.FC = () => {
                     setJingleSaving(false);
                   }
                 }}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-xl text-xs"
+                className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-3 rounded-full text-xs transition-colors"
               >
                 {jingleSaving ? 'Saving Jingle Settings...' : 'Save Jingle Settings'}
               </button>
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-lg font-extrabold text-white">
                 Tracks Jingle Status & Reprocessing ({masterTracks.length})
               </h3>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Reprocess any uploaded track from its clean original master to embed the latest Zedvevo jingle & ID3 tags.
               </p>
-              <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto pr-1">
+              <div className="divide-y divide-white/10 max-h-96 overflow-y-auto pr-1">
                 {masterTracks.map((t) => (
                   <div key={t.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#071B3A] truncate">{t.title}</p>
-                      <p className="text-[11px] text-[#5A6B82]">
+                      <p className="text-xs font-bold text-white truncate">{t.title}</p>
+                      <p className="text-[11px] text-zinc-400">
                         {t.artistName} ·{' '}
-                        <span className={t.jingleApplied ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                        <span className={t.jingleApplied ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
                           {t.jingleApplied ? 'Branded MP3 Ready' : 'Pending Jingle'}
                         </span>
                       </p>
@@ -5054,9 +5442,9 @@ export const AdminDashboard: React.FC = () => {
                       type="button"
                       disabled={reprocessingId === t.id || !jingleUrl}
                       onClick={() => handleReprocessTrack(t)}
-                      className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] disabled:opacity-50 text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
                     >
-                      <RefreshCw className={`w-3 h-3 ${reprocessingId === t.id ? 'animate-spin' : ''}`} />
+                      <RefreshCw className={`w-3 h-3 text-[#C8F900] ${reprocessingId === t.id ? 'animate-spin' : ''}`} />
                       {reprocessingId === t.id ? 'Mixing...' : 'Reprocess'}
                     </button>
                   </div>
@@ -5067,15 +5455,21 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A]">FFmpeg Audio Processing Jobs ({audioProcessingJobs.length})</h4>
-              <div className="divide-y divide-[#DCE6F2] max-h-64 overflow-y-auto">
+              <h4 className="font-bold text-sm text-white">FFmpeg Audio Processing Jobs ({audioProcessingJobs.length})</h4>
+              <div className="divide-y divide-white/10 max-h-64 overflow-y-auto">
                 {audioProcessingJobs.map((job) => (
                   <div key={job.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">{job.trackTitle} — {job.artistName}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">{job.message}</p>
+                      <p className="font-bold text-white truncate">{job.trackTitle} — {job.artistName}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">{job.message}</p>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${job.status === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 border ${
+                        job.status === 'completed'
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                      }`}
+                    >
                       {job.status}
                     </span>
                   </div>
@@ -5084,17 +5478,17 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-1.5">
-                <Download className="w-4 h-4 text-[#236BCE]" /> Branded MP3 Download Records ({downloadRecords.length})
+              <h4 className="font-bold text-sm text-white flex items-center gap-1.5">
+                <Download className="w-4 h-4 text-[#C8F900]" /> Branded MP3 Download Records ({downloadRecords.length})
               </h4>
-              <div className="divide-y divide-[#DCE6F2] max-h-64 overflow-y-auto">
+              <div className="divide-y divide-white/10 max-h-64 overflow-y-auto">
                 {downloadRecords.map((dl) => (
                   <div key={dl.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">{dl.trackTitle}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">{dl.artistName}</p>
+                      <p className="font-bold text-white truncate">{dl.trackTitle}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">{dl.artistName}</p>
                     </div>
-                    <span className="text-[11px] text-[#236BCE] font-semibold shrink-0">Verified Branded MP3</span>
+                    <span className="text-[11px] text-[#C8F900] font-semibold shrink-0">Verified Branded MP3</span>
                   </div>
                 ))}
               </div>
@@ -5107,13 +5501,13 @@ export const AdminDashboard: React.FC = () => {
       {tab === 'content' && (
         <div className="space-y-4">
           {/* Automatic Thumbnails & Catalog Metadata Migration Panel */}
-          <div className="ios-card p-5 space-y-3 border border-[#236BCE]/25 bg-gradient-to-r from-[#F8FAFD] to-white">
+          <div className="ios-card p-5 space-y-3 border border-[#C8F900]/25 bg-[#11111A]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-[#236BCE]" /> Automatic Thumbnails &amp; SEO Metadata Migration
+                <h3 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#C8F900]" /> Automatic Thumbnails &amp; SEO Metadata Migration
                 </h3>
-                <p className="text-xs text-[#5A6B82] mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Detects missing, broken, or non-standardized covers/thumbnails across all songs &amp; videos, generates 1000×1000, 1280×720, 1200×630 (OG), and 480×270 mobile variants without deleting records.
                 </p>
               </div>
@@ -5122,16 +5516,16 @@ export const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={auditLoading}
                   onClick={() => void loadMediaMigrationAudit()}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${auditLoading ? 'animate-spin' : ''}`} />
                   {auditLoading ? 'Auditing...' : 'Audit Catalog'}
                 </button>
                 <button
                   type="button"
                   disabled={migratingMedia}
                   onClick={() => void handleRunMediaMigration('all')}
-                  className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-full zed-btn-gold disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   {migratingMedia ? 'Migrating Thumbnails...' : 'Migrate Existing Catalog'}
@@ -5141,23 +5535,23 @@ export const AdminDashboard: React.FC = () => {
 
             {mediaAudit && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
-                  <p className="text-[11px] text-[#5A6B82]">Songs Audited</p>
-                  <p className="font-extrabold text-[#071B3A] tabular-nums">{mediaAudit.totalSongs}</p>
+                <div className="rounded-xl bg-[#151520] border border-white/10 px-3 py-2">
+                  <p className="text-[11px] text-zinc-400">Songs Audited</p>
+                  <p className="font-extrabold text-white tabular-nums">{mediaAudit.totalSongs}</p>
                 </div>
-                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
-                  <p className="text-[11px] text-[#5A6B82]">Songs Needing Fix/Variants</p>
-                  <p className="font-extrabold text-[#236BCE] tabular-nums">
+                <div className="rounded-xl bg-[#151520] border border-white/10 px-3 py-2">
+                  <p className="text-[11px] text-zinc-400">Songs Needing Fix/Variants</p>
+                  <p className="font-extrabold text-[#C8F900] tabular-nums">
                     {mediaAudit.songsMissingThumb + mediaAudit.songsNeedOptimize} ({mediaAudit.songsMissingThumb} missing)
                   </p>
                 </div>
-                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
-                  <p className="text-[11px] text-[#5A6B82]">Videos Audited</p>
-                  <p className="font-extrabold text-[#071B3A] tabular-nums">{mediaAudit.totalVideos}</p>
+                <div className="rounded-xl bg-[#151520] border border-white/10 px-3 py-2">
+                  <p className="text-[11px] text-zinc-400">Videos Audited</p>
+                  <p className="font-extrabold text-white tabular-nums">{mediaAudit.totalVideos}</p>
                 </div>
-                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
-                  <p className="text-[11px] text-[#5A6B82]">Videos Needing Fix/Variants</p>
-                  <p className="font-extrabold text-[#236BCE] tabular-nums">
+                <div className="rounded-xl bg-[#151520] border border-white/10 px-3 py-2">
+                  <p className="text-[11px] text-zinc-400">Videos Needing Fix/Variants</p>
+                  <p className="font-extrabold text-[#F0ABFC] tabular-nums">
                     {mediaAudit.videosMissingThumb + mediaAudit.videosNeedOptimize} ({mediaAudit.videosMissingThumb} missing)
                   </p>
                 </div>
@@ -5165,7 +5559,7 @@ export const AdminDashboard: React.FC = () => {
             )}
 
             {migrationSummaryMsg && (
-              <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2">
+              <p className="text-xs font-semibold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 rounded-xl px-3.5 py-2">
                 {migrationSummaryMsg}
               </p>
             )}
@@ -5186,8 +5580,10 @@ export const AdminDashboard: React.FC = () => {
                 key={s.id}
                 type="button"
                 onClick={() => setContentSub(s.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold ${
-                  contentSub === s.id ? 'bg-[#236BCE] text-white' : 'bg-white text-[#5A6B82] border border-[#DCE6F2]'
+                className={`px-4 py-2 rounded-full text-xs font-bold transition-colors ${
+                  contentSub === s.id
+                    ? 'zed-btn-gold font-extrabold'
+                    : 'bg-[#151520] text-zinc-400 hover:text-white border border-white/10'
                 }`}
               >
                 {s.label}
@@ -5202,18 +5598,18 @@ export const AdminDashboard: React.FC = () => {
           {contentSub === 'tracks' && (
             <div className="ios-card p-6 space-y-2">
               {masterTracks.map((t) => (
-                <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
+                <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 last:border-0">
                   <div className="flex items-center gap-3 min-w-0">
                     <SmartImage
                       src={t.coverUrl}
                       alt={t.imageAlt || t.title}
                       fallbackType="music"
                       variant="thumb"
-                      className="w-11 h-11 rounded-xl object-cover shrink-0"
+                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-white/10"
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#071B3A] truncate">{t.title}</p>
-                      <p className="text-xs text-[#5A6B82]">
+                      <p className="text-sm font-bold text-white truncate">{t.title}</p>
+                      <p className="text-xs text-zinc-400">
                         {t.artistName} · {t.genre} · {formatViewsMetric(t.plays)}
                       </p>
                     </div>
@@ -5243,9 +5639,9 @@ export const AdminDashboard: React.FC = () => {
                         if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
                         setAdminMediaThumbPreview('');
                       }}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                      className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1"
                     >
-                      <Edit3 className="w-3 h-3" /> Edit Song
+                      <Edit3 className="w-3 h-3 text-[#C8F900]" /> Edit Song
                     </button>
                     <button
                       type="button"
@@ -5257,7 +5653,11 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update track visibility.');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.isPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                        t.isPublished
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                      }`}
                     >
                       {t.isPublished ? 'Published' : 'Hidden'}
                     </button>
@@ -5271,7 +5671,11 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update track download setting.');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.downloadPermitted !== false ? 'bg-[#EDF3FC] text-[#071B3A]' : 'bg-gray-100 text-[#5A6B82]'}`}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                        t.downloadPermitted !== false
+                          ? 'bg-white/10 border-white/15 text-white'
+                          : 'bg-[#0B0B12] border-white/10 text-zinc-500'
+                      }`}
                     >
                       {t.downloadPermitted !== false ? 'Download On' : 'Download Off'}
                     </button>
@@ -5285,7 +5689,9 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update featured flag.');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'}`}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                        t.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-400 border border-white/10'
+                      }`}
                     >
                       Featured
                     </button>
@@ -5299,7 +5705,11 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update exclusive flag.');
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.exclusive ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'}`}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                        t.exclusive
+                          ? 'bg-[#D946EF]/25 border border-[#D946EF]/45 text-[#F0ABFC]'
+                          : 'bg-white/10 text-zinc-400 border border-white/10'
+                      }`}
                     >
                       Exclusive
                     </button>
@@ -5313,7 +5723,7 @@ export const AdminDashboard: React.FC = () => {
                           subtitle: `${t.artistName} · ${t.genre}`,
                         })
                       }
-                      className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                       title="Permanently Delete Song"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -5327,12 +5737,12 @@ export const AdminDashboard: React.FC = () => {
           {contentSub === 'albums' && (
             <div className="ios-card p-6 space-y-2">
               {albums.map((a) => (
-                <div key={a.id} className="py-3 flex items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
+                <div key={a.id} className="py-3 flex items-center justify-between gap-3 border-b border-white/10 last:border-0">
                   <div className="flex items-center gap-3 min-w-0">
-                    <SmartImage src={a.coverUrl} alt={a.title} fallbackType="music" fallbackLabel={a.title} className="w-11 h-11 rounded-xl object-cover" />
+                    <SmartImage src={a.coverUrl} alt={a.title} fallbackType="music" fallbackLabel={a.title} className="w-11 h-11 rounded-xl object-cover border border-white/10" />
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#071B3A] truncate">{a.title}</p>
-                      <p className="text-xs text-[#5A6B82]">{a.artistName} · {a.trackIds.length} songs</p>
+                      <p className="text-sm font-bold text-white truncate">{a.title}</p>
+                      <p className="text-xs text-zinc-400">{a.artistName} · {a.trackIds.length} songs</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -5346,7 +5756,9 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update album.');
                         }
                       }}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${a.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                      className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+                        a.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-300 border border-white/15'
+                      }`}
                     >
                       {a.featured ? 'Featured' : 'Feature'}
                     </button>
@@ -5360,7 +5772,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to delete album.');
                         }
                       }}
-                      className="p-1.5 text-[#5A6B82]"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -5373,10 +5785,10 @@ export const AdminDashboard: React.FC = () => {
           {contentSub === 'playlists' && (
             <div className="ios-card p-6 space-y-2">
               {playlists.map((pl) => (
-                <div key={pl.id} className="py-3 flex items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
+                <div key={pl.id} className="py-3 flex items-center justify-between gap-3 border-b border-white/10 last:border-0">
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#071B3A] truncate">{pl.title}</p>
-                    <p className="text-xs text-[#5A6B82]">By {pl.ownerName} · {pl.trackIds.length} songs</p>
+                    <p className="text-sm font-bold text-white truncate">{pl.title}</p>
+                    <p className="text-xs text-zinc-400">By {pl.ownerName} · {pl.trackIds.length} songs</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -5389,7 +5801,9 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update playlist.');
                         }
                       }}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${pl.isEditorial ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                      className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+                        pl.isEditorial ? 'zed-btn-gold' : 'bg-white/10 text-zinc-300 border border-white/15'
+                      }`}
                     >
                       {pl.isEditorial ? 'Recommended' : 'Set Recommended'}
                     </button>
@@ -5403,7 +5817,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to delete playlist.');
                         }
                       }}
-                      className="p-1.5 text-[#5A6B82]"
+                      className="p-1.5 text-zinc-400 hover:text-rose-400"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -5419,13 +5833,13 @@ export const AdminDashboard: React.FC = () => {
                 const isExpanded = expandedVideoCommentsId === v.id;
                 const vComments = videoCommentsMap[v.id] || [];
                 return (
-                  <div key={v.id} className="py-3 border-b border-[#DCE6F2] last:border-0 space-y-2">
+                  <div key={v.id} className="py-3 border-b border-white/10 last:border-0 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <SmartImage src={v.thumbnailUrl} alt={v.title} youtubeId={v.youtubeId} fallbackType="video" className="w-16 h-10 rounded-lg object-cover" />
+                        <SmartImage src={v.thumbnailUrl} alt={v.title} youtubeId={v.youtubeId} fallbackType="video" className="w-16 h-10 rounded-lg object-cover border border-white/10" />
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#071B3A] truncate">{v.title}</p>
-                          <p className="text-xs text-[#5A6B82]">{v.artistName} · {formatViewsMetric(v.views)} · {v.commentsCount || 0} comments</p>
+                          <p className="text-sm font-bold text-white truncate">{v.title}</p>
+                          <p className="text-xs text-zinc-400">{v.artistName} · {formatViewsMetric(v.views)} · {v.commentsCount || 0} comments</p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -5444,9 +5858,9 @@ export const AdminDashboard: React.FC = () => {
                             setAdminMediaDownloadPermitted(v.downloadPermitted !== false);
                             setAdminMediaThumbFile(null);
                           }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                          className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3 h-3" /> Edit Video
+                          <Edit3 className="w-3 h-3 text-[#C8F900]" /> Edit Video
                         </button>
                         <button
                           type="button"
@@ -5463,9 +5877,9 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to load video comments.');
                             }
                           }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                          className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1"
                         >
-                          <MessageSquare className="w-3 h-3" /> {isExpanded ? 'Hide Comments' : 'Comments'}
+                          <MessageSquare className="w-3 h-3 text-[#C8F900]" /> {isExpanded ? 'Hide Comments' : 'Comments'}
                         </button>
                         <button
                           type="button"
@@ -5477,7 +5891,9 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to update video featured status.');
                             }
                           }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                            v.featured ? 'zed-btn-gold' : 'bg-white/10 text-zinc-400 border border-white/10'
+                          }`}
                         >
                           Featured
                         </button>
@@ -5491,7 +5907,11 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to update video recommendation.');
                             }
                           }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.recommended ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                            v.recommended
+                              ? 'bg-[#D946EF]/25 border border-[#D946EF]/45 text-[#F0ABFC]'
+                              : 'bg-white/10 text-zinc-400 border border-white/10'
+                          }`}
                         >
                           Recommended
                         </button>
@@ -5506,8 +5926,10 @@ export const AdminDashboard: React.FC = () => {
                                 showError(err, 'Failed to update download permission.');
                               }
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                              v.downloadPermitted !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                              v.downloadPermitted !== false
+                                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                                : 'bg-white/10 border-white/10 text-zinc-400'
                             }`}
                           >
                             {v.downloadPermitted !== false ? 'Download ON' : 'Stream Only'}
@@ -5523,7 +5945,7 @@ export const AdminDashboard: React.FC = () => {
                               showError(err, 'Failed to delete video.');
                             }
                           }}
-                          className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                          className="p-1.5 text-zinc-400 hover:text-rose-400"
                           title="Delete Video"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -5532,15 +5954,15 @@ export const AdminDashboard: React.FC = () => {
                     </div>
 
                     {isExpanded && (
-                      <div className="bg-[#F5F7FA] rounded-2xl p-3 space-y-2 border border-[#DCE6F2]">
+                      <div className="bg-[#151520] rounded-2xl p-3 space-y-2 border border-white/10">
                         {vComments.length === 0 ? (
-                          <p className="text-xs text-[#5A6B82]">No comments on this video.</p>
+                          <p className="text-xs text-zinc-400">No comments on this video.</p>
                         ) : (
                           vComments.map((c) => (
-                            <div key={c.id} className="flex items-start justify-between gap-2 bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
+                            <div key={c.id} className="flex items-start justify-between gap-2 bg-[#0B0B12] rounded-xl p-2.5 border border-white/10">
                               <div className="min-w-0">
-                                <p className="text-[11px] font-bold text-[#071B3A]">{c.userName}</p>
-                                <p className="text-xs text-[#142238] break-words">{c.content}</p>
+                                <p className="text-[11px] font-bold text-[#C8F900]">{c.userName}</p>
+                                <p className="text-xs text-zinc-200 break-words">{c.content}</p>
                               </div>
                               <button
                                 type="button"
@@ -5556,7 +5978,7 @@ export const AdminDashboard: React.FC = () => {
                                     showError(err, 'Failed to remove video comment.');
                                   }
                                 }}
-                                className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
+                                className="p-1 text-zinc-400 hover:text-rose-400 shrink-0"
                                 title="Delete Comment"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -5575,20 +5997,20 @@ export const AdminDashboard: React.FC = () => {
           {contentSub === 'feed' && (
             <div className="ios-card p-6 space-y-2">
               {feedPosts.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No community feed posts published yet.</p>
+                <p className="text-xs text-zinc-400">No community feed posts published yet.</p>
               ) : (
                 feedPosts.map((post) => {
                   const isExpanded = expandedPostCommentsId === post.id;
                   const pComments = postCommentsMap[post.id] || [];
                   return (
-                    <div key={post.id} className="py-3 border-b border-[#DCE6F2] last:border-0 space-y-2">
+                    <div key={post.id} className="py-3 border-b border-white/10 last:border-0 space-y-2">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-[#071B3A]">
-                            {post.userName} · <span className="capitalize text-[#236BCE]">{post.userRole}</span>
+                          <p className="text-xs font-bold text-white">
+                            {post.userName} · <span className="capitalize text-[#C8F900]">{post.userRole}</span>
                           </p>
-                          <p className="text-sm text-[#142238] line-clamp-2 mt-0.5">{post.content || '(Media post)'}</p>
-                          <p className="text-[11px] text-[#5A6B82] mt-0.5 tabular-nums">
+                          <p className="text-sm text-zinc-200 line-clamp-2 mt-0.5">{post.content || '(Media post)'}</p>
+                          <p className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
                             {post.likes} likes · {post.commentsCount} comments · {post.mediaType}
                           </p>
                         </div>
@@ -5608,9 +6030,9 @@ export const AdminDashboard: React.FC = () => {
                                 showError(err, 'Failed to load post comments.');
                               }
                             }}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                            className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1"
                           >
-                            <MessageSquare className="w-3 h-3" /> {isExpanded ? 'Hide Comments' : 'Comments'}
+                            <MessageSquare className="w-3 h-3 text-[#C8F900]" /> {isExpanded ? 'Hide Comments' : 'Comments'}
                           </button>
                           <button
                             type="button"
@@ -5622,7 +6044,7 @@ export const AdminDashboard: React.FC = () => {
                                 showError(err, 'Failed to delete feed post.');
                               }
                             }}
-                            className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                            className="p-1.5 text-zinc-400 hover:text-rose-400"
                             title="Delete Feed Post"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -5631,15 +6053,15 @@ export const AdminDashboard: React.FC = () => {
                       </div>
 
                       {isExpanded && (
-                        <div className="bg-[#F5F7FA] rounded-2xl p-3 space-y-2 border border-[#DCE6F2]">
+                        <div className="bg-[#151520] rounded-2xl p-3 space-y-2 border border-white/10">
                           {pComments.length === 0 ? (
-                            <p className="text-xs text-[#5A6B82]">No comments on this post.</p>
+                            <p className="text-xs text-zinc-400">No comments on this post.</p>
                           ) : (
                             pComments.map((c) => (
-                              <div key={c.id} className="flex items-start justify-between gap-2 bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
+                              <div key={c.id} className="flex items-start justify-between gap-2 bg-[#0B0B12] rounded-xl p-2.5 border border-white/10">
                                 <div className="min-w-0">
-                                  <p className="text-[11px] font-bold text-[#071B3A]">{c.userName}</p>
-                                  <p className="text-xs text-[#142238] break-words">{c.content}</p>
+                                  <p className="text-[11px] font-bold text-[#C8F900]">{c.userName}</p>
+                                  <p className="text-xs text-zinc-200 break-words">{c.content}</p>
                                 </div>
                                 <button
                                   type="button"
@@ -5655,7 +6077,7 @@ export const AdminDashboard: React.FC = () => {
                                       showError(err, 'Failed to remove feed comment.');
                                     }
                                   }}
-                                  className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
+                                  className="p-1 text-zinc-400 hover:text-rose-400 shrink-0"
                                   title="Delete Comment"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -5679,10 +6101,10 @@ export const AdminDashboard: React.FC = () => {
         <div className="ios-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                <Flag className="w-4 h-4 text-[#236BCE]" /> Content Reports &amp; Safety Moderation ({reports.length})
+              <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                <Flag className="w-4 h-4 text-[#C8F900]" /> Content Reports &amp; Safety Moderation ({reports.length})
               </h3>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Review community-reported songs, videos, posts, comments, or profiles and take immediate action.
               </p>
             </div>
@@ -5692,8 +6114,10 @@ export const AdminDashboard: React.FC = () => {
                   key={st}
                   type="button"
                   onClick={() => setReportFilter(st)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize ${
-                    reportFilter === st ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold capitalize transition-colors ${
+                    reportFilter === st
+                      ? 'zed-btn-gold font-extrabold'
+                      : 'bg-[#151520] text-zinc-400 hover:text-white border border-white/10'
                   }`}
                 >
                   {st}
@@ -5702,30 +6126,30 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="divide-y divide-[#DCE6F2]">
+          <div className="divide-y divide-white/10">
             {reports
               .filter((r) => reportFilter === 'all' || r.status === reportFilter)
               .map((rep) => (
                 <div key={rep.id} className="py-4 space-y-2.5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#071B3A]">
+                      <p className="text-sm font-bold text-white">
                         [{rep.targetType.toUpperCase()}] {rep.targetTitle || rep.targetId}
                       </p>
-                      <p className="text-xs text-[#5A6B82]">
-                        Reported by <strong className="text-[#071B3A]">{rep.reporterName}</strong> · Reason: <strong className="text-[#236BCE]">{rep.reason}</strong>
+                      <p className="text-xs text-zinc-400">
+                        Reported by <strong className="text-zinc-200">{rep.reporterName}</strong> · Reason: <strong className="text-[#C8F900]">{rep.reason}</strong>
                       </p>
-                      {rep.details && <p className="text-xs text-[#142238] mt-1">{rep.details}</p>}
+                      {rep.details && <p className="text-xs text-zinc-300 mt-1">{rep.details}</p>}
                     </div>
                     <span
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize shrink-0 ${
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold capitalize shrink-0 border ${
                         rep.status === 'resolved'
-                          ? 'bg-emerald-50 text-emerald-700'
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                           : rep.status === 'dismissed'
-                            ? 'bg-gray-100 text-[#5A6B82]'
+                            ? 'bg-white/10 border-white/15 text-zinc-400'
                             : rep.status === 'reviewing'
-                              ? 'bg-[#EDF3FC] text-[#236BCE]'
-                              : 'bg-amber-50 text-amber-800'
+                              ? 'bg-[#D946EF]/15 border-[#D946EF]/35 text-[#F0ABFC]'
+                              : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                       }`}
                     >
                       {rep.status}
@@ -5738,7 +6162,7 @@ export const AdminDashboard: React.FC = () => {
                       value={reportNotes[rep.id] ?? rep.moderatorNotes ?? ''}
                       onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
                       placeholder="Moderator note (optional)..."
-                      className="flex-1 min-w-[200px] bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs text-[#142238]"
+                      className="flex-1 min-w-[200px] bg-[#151520] border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <button
                       type="button"
@@ -5750,7 +6174,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to update report status.');
                         }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold"
                     >
                       Reviewing
                     </button>
@@ -5764,7 +6188,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to resolve report.');
                         }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                      className="px-3.5 py-1.5 rounded-full zed-btn-gold text-xs font-extrabold"
                     >
                       Resolve
                     </button>
@@ -5778,7 +6202,7 @@ export const AdminDashboard: React.FC = () => {
                           showError(err, 'Failed to dismiss report.');
                         }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold border border-[#DCE6F2]"
+                      className="px-3.5 py-1.5 rounded-full bg-[#151520] text-zinc-300 hover:text-white text-xs font-bold border border-white/15"
                     >
                       Dismiss
                     </button>
@@ -5800,7 +6224,7 @@ export const AdminDashboard: React.FC = () => {
                             reportId: rep.id,
                           });
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                        className="px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Remove Content
                       </button>
@@ -5809,7 +6233,7 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               ))}
             {reports.filter((r) => reportFilter === 'all' || r.status === reportFilter).length === 0 && (
-              <p className="py-8 text-center text-xs text-[#5A6B82]">
+              <p className="py-8 text-center text-xs text-zinc-500">
                 No reports matching the selected filter.
               </p>
             )}
@@ -5951,45 +6375,45 @@ export const AdminDashboard: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Total Registered</p>
-              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{directoryUsers.length}</p>
+              <p className="text-[11px] font-bold text-zinc-400">Total Registered</p>
+              <p className="text-2xl font-extrabold text-white tabular-nums">{directoryUsers.length}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Artists ({verifiedArtistCount} Verified)</p>
-              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{artistCount}</p>
+              <p className="text-[11px] font-bold text-zinc-400">Artists ({verifiedArtistCount} Verified)</p>
+              <p className="text-2xl font-extrabold text-white tabular-nums">{artistCount}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Content Creators</p>
-              <p className="text-2xl font-extrabold text-[#236BCE] tabular-nums">{creatorCount}</p>
+              <p className="text-[11px] font-bold text-zinc-400">Content Creators</p>
+              <p className="text-2xl font-extrabold text-[#C8F900] tabular-nums">{creatorCount}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Record Labels</p>
-              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{labelCount}</p>
+              <p className="text-[11px] font-bold text-zinc-400">Record Labels</p>
+              <p className="text-2xl font-extrabold text-[#F0ABFC] tabular-nums">{labelCount}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Listeners &amp; Fans</p>
-              <p className="text-2xl font-extrabold text-[#5A6B82] tabular-nums">{listenerCount}</p>
+              <p className="text-[11px] font-bold text-zinc-400">Listeners &amp; Fans</p>
+              <p className="text-2xl font-extrabold text-zinc-300 tabular-nums">{listenerCount}</p>
             </div>
           </div>
 
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-base text-[#071B3A]">
+                <h3 className="font-bold text-base text-white">
                   Registered Accounts, Artists, Creators &amp; Labels ({filteredDirectory.length})
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Every registered Zedvevo account across private user records and creator profiles — assign roles, verify, feature, or suspend directly.
                 </p>
               </div>
-              <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-full sm:w-72">
-                <Search className="w-4 h-4 text-[#5A6B82]" />
+              <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-full px-3.5 py-2 w-full sm:w-72">
+                <Search className="w-4 h-4 text-zinc-400" />
                 <input
                   type="text"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Search name, email, uid, genre, city..."
-                  className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+                  className="w-full bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -6009,10 +6433,10 @@ export const AdminDashboard: React.FC = () => {
                   key={rf.id}
                   type="button"
                   onClick={() => setUserRoleFilter(rf.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
                     userRoleFilter === rf.id
-                      ? 'bg-[#071B3A] text-white'
-                      : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                      ? 'zed-btn-gold font-extrabold'
+                      : 'bg-[#151520] text-zinc-400 hover:text-white border border-white/10'
                   }`}
                 >
                   {rf.label}
@@ -6021,15 +6445,15 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {filteredDirectory.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#5A6B82]">No matching users found.</p>
+              <p className="py-8 text-center text-xs text-zinc-500">No matching users found.</p>
             ) : (
               filteredDirectory.map((p) => {
                 const userSongs = masterTracks.filter((t) => t.artistId === p.uid);
                 const userVideos = videos.filter((v) => v.artistId === p.uid);
                 const userPlays = userSongs.reduce((s, t) => s + (t.plays || 0), 0);
-                const userViews = userVideos.reduce((s, v) => s + (v.views || 0), 0);
+                const userViews = userVideos.reduce((s, v) => v.views ? s + v.views : s, 0);
                 return (
-                  <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
+                  <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-white/10 last:border-0">
                     <div className="flex items-center gap-3 min-w-0">
                       <SmartImage
                         src={p.avatarUrl}
@@ -6041,35 +6465,35 @@ export const AdminDashboard: React.FC = () => {
                         alt={p.displayName}
                         fallbackType="avatar"
                         fallbackLabel={p.displayName}
-                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                        className="w-10 h-10 rounded-xl object-cover shrink-0 border border-white/10"
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#071B3A] flex items-center gap-1.5 truncate">
+                        <p className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
                           <span className="truncate">{p.displayName}</span>
                           {p.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                           {p.featured && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#EDF3FC] text-[#236BCE] text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-[#C8F900]/15 border border-[#C8F900]/30 text-[#C8F900] text-[10px] font-bold">
                               Featured
                             </span>
                           )}
                           {!p.hasPublicProfile && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-400/35 text-[10px] font-bold">
                               Profile Incomplete
                             </span>
                           )}
                           {p.youtubeChannelUrl && (
-                            <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold inline-flex items-center gap-1">
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-200 border border-rose-400/35 text-[10px] font-bold inline-flex items-center gap-1">
                               <Youtube className="w-3 h-3" /> YT Linked
                             </span>
                           )}
                         </p>
-                        <p className="text-xs text-[#5A6B82] truncate">
+                        <p className="text-xs text-zinc-400 truncate">
                           {p.email || `UID: ${p.uid}`}
                           {p.genre ? ` · ${p.genre}` : ''}
                           {p.city ? ` · ${p.city}` : ''}
                           {p.suspended ? ' · Suspended' : ''}
                         </p>
-                        <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums mt-0.5">
+                        <p className="text-[11px] text-[#C8F900] font-semibold tabular-nums mt-0.5">
                           {formatFollowersMetric(p.followersCount)} · {userSongs.length} songs ({formatViewsMetric(userPlays)}) · {userVideos.length} videos ({formatViewsMetric(userViews)})
                         </p>
                       </div>
@@ -6106,9 +6530,9 @@ export const AdminDashboard: React.FC = () => {
                             youtubeChannelId: fullPub?.youtubeChannelId || p.youtubeChannelId || '',
                           });
                         }}
-                        className="px-3 py-1 rounded-xl text-xs font-bold bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] inline-flex items-center gap-1"
+                        className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1"
                       >
-                        <Edit3 className="w-3.5 h-3.5 text-[#236BCE]" /> {p.youtubeChannelUrl ? 'Edit / YT Link' : 'Edit Account'}
+                        <Edit3 className="w-3.5 h-3.5 text-[#C8F900]" /> {p.youtubeChannelUrl ? 'Edit / YT Link' : 'Edit Account'}
                       </button>
                       <select
                         value={p.role}
@@ -6121,13 +6545,13 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, `Failed to update role for ${p.displayName}.`);
                           }
                         }}
-                        className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
+                        className="bg-[#151520] border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                       >
-                        <option value="listener">Music Listener / Fan</option>
-                        <option value="artist">Artist</option>
-                        <option value="creator">Content Creator</option>
-                        <option value="label">Record Label</option>
-                        <option value="influencer">Influencer</option>
+                        <option value="listener" className="bg-[#151520] text-white">Music Listener / Fan</option>
+                        <option value="artist" className="bg-[#151520] text-white">Artist</option>
+                        <option value="creator" className="bg-[#151520] text-white">Content Creator</option>
+                        <option value="label" className="bg-[#151520] text-white">Record Label</option>
+                        <option value="influencer" className="bg-[#151520] text-white">Influencer</option>
                       </select>
                       <button
                         type="button"
@@ -6139,8 +6563,8 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update verification status.');
                           }
                         }}
-                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                          p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
+                          p.verified ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200' : 'bg-[#151520] border border-white/15 text-zinc-300 hover:text-white'
                         }`}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" /> {p.verified ? 'Verified' : 'Verify'}
@@ -6155,14 +6579,14 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update featured status.');
                           }
                         }}
-                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                          p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
+                          p.featured ? 'zed-btn-gold font-extrabold' : 'bg-[#151520] border border-white/15 text-zinc-300 hover:text-white'
                         }`}
                       >
                         <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
                       </button>
-                      <label className="px-3 py-1 rounded-xl text-xs font-bold bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] inline-flex items-center gap-1 cursor-pointer">
-                        <ImageIcon className="w-3.5 h-3.5" />
+                      <label className="px-3 py-1.5 rounded-full text-xs font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white inline-flex items-center gap-1 cursor-pointer">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#C8F900]" />
                         {updatingUserPhotoUid === p.uid ? 'Uploading...' : 'Upload Photo'}
                         <input
                           type="file"
@@ -6197,8 +6621,8 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to update user suspension status.');
                           }
                         }}
-                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                          p.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
+                          p.suspended ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200' : 'bg-[#151520] border border-white/15 text-zinc-400 hover:text-white'
                         }`}
                       >
                         <Ban className="w-3.5 h-3.5" /> {p.suspended ? 'Unsuspend' : 'Suspend'}
@@ -6227,10 +6651,10 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-[#236BCE]" /> Administrator Access Management ({adminsList.length + SUPER_ADMIN_EMAILS.size})
+                <h3 className="font-bold text-base text-white flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[#C8F900]" /> Administrator Access Management ({adminsList.length + SUPER_ADMIN_EMAILS.size})
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Primary super-admin accounts are preserved permanently. Grant or revoke additional delegated admin accounts below.
                 </p>
               </div>
@@ -6258,8 +6682,8 @@ export const AdminDashboard: React.FC = () => {
                 required
                 value={newAdminUid}
                 onChange={(e) => setNewAdminUid(e.target.value)}
-                placeholder="Firebase User UID"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                placeholder="User UID"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <input
                 type="email"
@@ -6267,12 +6691,12 @@ export const AdminDashboard: React.FC = () => {
                 value={newAdminEmail}
                 onChange={(e) => setNewAdminEmail(e.target.value)}
                 placeholder="Administrator Email"
-                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                className="bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
               <button
                 type="submit"
                 disabled={adminAccessSaving}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs"
+                className="zed-btn-gold disabled:opacity-60 font-extrabold px-4 py-2 rounded-full text-xs"
               >
                 {adminAccessSaving ? 'Granting...' : 'Grant Admin Access'}
               </button>
@@ -6280,9 +6704,9 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
               {Array.from(SUPER_ADMIN_EMAILS).map((email) => (
-                <div key={email} className="p-3 rounded-xl bg-[#EDF3FC] border border-[#DCE6F2] flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-[#071B3A] truncate">{email}</span>
-                  <span className="px-2 py-0.5 rounded bg-[#071B3A] text-white text-[10px] font-bold shrink-0">
+                <div key={email} className="p-3 rounded-xl bg-[#D946EF]/15 border border-[#D946EF]/35 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-white truncate">{email}</span>
+                  <span className="px-2.5 py-0.5 rounded-full zed-btn-gold text-[10px] font-extrabold shrink-0">
                     Super Admin
                   </span>
                 </div>
@@ -6290,10 +6714,10 @@ export const AdminDashboard: React.FC = () => {
               {adminsList.map((adm) => {
                 const isSuper = adm.email ? SUPER_ADMIN_EMAILS.has(adm.email.toLowerCase()) : false;
                 return (
-                  <div key={adm.uid} className="p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] flex items-center justify-between gap-2 text-xs">
+                  <div key={adm.uid} className="p-3 rounded-xl bg-[#151520] border border-white/10 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">{adm.email || adm.uid}</p>
-                      <p className="text-[11px] font-mono text-[#5A6B82] truncate">UID: {adm.uid}</p>
+                      <p className="font-bold text-white truncate">{adm.email || adm.uid}</p>
+                      <p className="text-[11px] font-mono text-zinc-400 truncate">UID: {adm.uid}</p>
                     </div>
                     {!isSuper && (
                       <button
@@ -6306,7 +6730,7 @@ export const AdminDashboard: React.FC = () => {
                             showError(err, 'Failed to revoke administrator access.');
                           }
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-[#DCE6F2] text-red-700 font-bold text-[11px] shrink-0"
+                        className="px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 font-bold text-[11px] shrink-0"
                       >
                         Revoke
                       </button>
@@ -6325,14 +6749,14 @@ export const AdminDashboard: React.FC = () => {
         <div className="space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Verified Upload Payments</span>
-              <h4 className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Verified Upload Payments</span>
+              <h4 className="text-2xl font-extrabold text-emerald-300 mt-1 tabular-nums">
                 {lipilaSummary ? lipilaSummary.successful : uploadPayments.filter((p) => p.status === 'paid').length}
               </h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Verified Upload Revenue</span>
-              <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Verified Upload Revenue</span>
+              <h4 className="text-2xl font-extrabold text-[#C8F900] mt-1 tabular-nums">
                 K{(lipilaTransactions.length > 0
                   ? lipilaTransactions
                       .filter((t) => t.status === 'paid')
@@ -6344,16 +6768,16 @@ export const AdminDashboard: React.FC = () => {
               </h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Pending / Failed</span>
-              <h4 className="text-2xl font-extrabold text-red-600 mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Pending / Failed</span>
+              <h4 className="text-2xl font-extrabold text-rose-300 mt-1 tabular-nums">
                 {lipilaSummary
                   ? lipilaSummary.pending + lipilaSummary.failed + lipilaSummary.cancelled
                   : uploadPayments.filter((p) => p.status !== 'paid').length}
               </h4>
             </div>
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Gateway Webhooks</span>
-              <h4 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+              <span className="text-xs text-zinc-400 font-semibold">Gateway Webhooks</span>
+              <h4 className="text-2xl font-extrabold text-[#F0ABFC] mt-1 tabular-nums">
                 {lipilaWebhooks.length}
               </h4>
             </div>
@@ -6373,20 +6797,20 @@ export const AdminDashboard: React.FC = () => {
             return (
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
                 {[
-                  { id: 'paid', label: 'Successful Payments', val: counts.successful, cls: 'text-emerald-700 border-emerald-200 bg-emerald-50/70' },
-                  { id: 'failed_any', label: 'Failed Payments', val: counts.failed, cls: 'text-red-700 border-red-200 bg-red-50/70' },
-                  { id: 'cancelled', label: 'Cancelled Payments', val: counts.cancelled, cls: 'text-red-700 border-red-200 bg-red-50/50' },
-                  { id: 'pending', label: 'Pending Payments', val: counts.pending, cls: 'text-[#236BCE] border-[#236BCE]/25 bg-[#EDF3FC]/70' },
-                  { id: 'awaiting_processing', label: 'Paid Awaiting Upload', val: counts.awaitingProcessing, cls: 'text-amber-800 border-amber-200 bg-amber-50/70' },
-                  { id: 'upload_completed', label: 'Completed Uploads', val: counts.completedUploads, cls: 'text-emerald-800 border-emerald-200 bg-emerald-50/70' },
-                  { id: 'upload_failed', label: 'Failed Uploads', val: counts.failedUploads, cls: 'text-orange-800 border-orange-200 bg-orange-50/80' },
+                  { id: 'paid', label: 'Successful Payments', val: counts.successful, cls: 'text-emerald-200 border-emerald-400/35 bg-emerald-500/15' },
+                  { id: 'failed_any', label: 'Failed Payments', val: counts.failed, cls: 'text-rose-200 border-rose-400/35 bg-rose-500/15' },
+                  { id: 'cancelled', label: 'Cancelled Payments', val: counts.cancelled, cls: 'text-rose-200 border-rose-400/30 bg-rose-500/10' },
+                  { id: 'pending', label: 'Pending Payments', val: counts.pending, cls: 'text-[#F0ABFC] border-[#D946EF]/35 bg-[#D946EF]/15' },
+                  { id: 'awaiting_processing', label: 'Paid Awaiting Upload', val: counts.awaitingProcessing, cls: 'text-amber-200 border-amber-400/35 bg-amber-500/15' },
+                  { id: 'upload_completed', label: 'Completed Uploads', val: counts.completedUploads, cls: 'text-[#C8F900] border-[#C8F900]/35 bg-[#C8F900]/15' },
+                  { id: 'upload_failed', label: 'Failed Uploads', val: counts.failedUploads, cls: 'text-orange-200 border-orange-400/35 bg-orange-500/15' },
                 ].map((card) => (
                   <button
                     key={card.id}
                     type="button"
                     onClick={() => setPaymentStatusFilter(card.id)}
-                    className={`rounded-2xl border p-3 text-left transition-all hover:shadow-sm ${card.cls} ${
-                      paymentStatusFilter === card.id ? 'ring-2 ring-[#071B3A]' : ''
+                    className={`rounded-2xl border p-3 text-left transition-all hover:brightness-110 ${card.cls} ${
+                      paymentStatusFilter === card.id ? 'ring-2 ring-[#C8F900]' : ''
                     }`}
                   >
                     <p className="text-[10px] font-bold leading-tight">{card.label}</p>
@@ -6401,10 +6825,10 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-[#236BCE]" /> Mobile Money Payments &amp; Lipila Ledger
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-[#C8F900]" /> Mobile Money Payments &amp; Lipila Ledger
                 </h3>
-                <p className="text-xs text-[#5A6B82]">
+                <p className="text-xs text-zinc-400">
                   Monitor real Lipila Mobile Money payments (MTN, Airtel, Zamtel), upload workflows, and reconcile live.
                 </p>
               </div>
@@ -6412,22 +6836,22 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={ledgerLoading}
                 onClick={() => void loadLipilaLedger()}
-                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${ledgerLoading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${ledgerLoading ? 'animate-spin' : ''}`} />
                 Refresh Lipila Ledger
               </button>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3">
-              <div className="flex items-center gap-2 flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
-                <Search className="w-4 h-4 text-[#5A6B82]" />
+              <div className="flex items-center gap-2 flex-1 bg-[#151520] border border-white/15 rounded-full px-3.5 py-2">
+                <Search className="w-4 h-4 text-zinc-400" />
                 <input
                   type="text"
                   value={paymentSearch}
                   onChange={(e) => setPaymentSearch(e.target.value)}
                   placeholder="Search reference ID, phone number, email, or upload title..."
-                  className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+                  className="w-full bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -6445,10 +6869,10 @@ export const AdminDashboard: React.FC = () => {
                     key={f.id}
                     type="button"
                     onClick={() => setPaymentStatusFilter(f.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold ${
                       paymentStatusFilter === f.id
-                        ? 'bg-[#071B3A] text-white'
-                        : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                        ? 'zed-btn-gold font-extrabold'
+                        : 'bg-[#151520] text-zinc-400 hover:text-white border border-white/10'
                     }`}
                   >
                     {f.label}
@@ -6460,10 +6884,10 @@ export const AdminDashboard: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
               {/* Server Lipila Ledger */}
               <div className="space-y-2.5">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
                   Live Server Payment Transactions ({lipilaTransactions.length})
                 </h4>
-                <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
+                <div className="divide-y divide-white/10 max-h-96 overflow-y-auto bg-[#0B0B12] border border-white/10 rounded-2xl px-3">
                   {lipilaTransactions
                     .filter((tx) => {
                       const wf =
@@ -6518,25 +6942,25 @@ export const AdminDashboard: React.FC = () => {
                       return (
                         <div key={tx.paymentReference} className="py-3 flex items-center justify-between gap-3 text-xs">
                           <div className="min-w-0">
-                            <p className="font-bold text-[#071B3A] truncate">
+                            <p className="font-bold text-white truncate">
                               {tx.title ? `"${tx.title}" · ` : ''}K{tx.amount} {tx.currency} · {tx.paymentMethod} ({tx.phoneNumber})
                             </p>
-                            <p className="text-[11px] text-[#5A6B82] truncate">
-                              Ref: <span className="font-mono">{tx.paymentReference}</span>
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              Ref: <span className="font-mono text-zinc-300">{tx.paymentReference}</span>
                               {tx.providerTransactionId ? ` · Tx: ${tx.providerTransactionId}` : ''} · {tx.userEmail || tx.userId}
                             </p>
-                            <p className={`text-[11px] ${isFailed || tx.mediaError ? 'text-red-600 font-semibold' : 'text-[#5A6B82]'}`}>
+                            <p className={`text-[11px] ${isFailed || tx.mediaError ? 'text-rose-300 font-semibold' : 'text-zinc-400'}`}>
                               {tx.uploadType.toUpperCase()} · {tx.failureReason || tx.mediaError || tx.statusMessage || tx.status}
                             </p>
                           </div>
                           <div className="flex flex-col items-end gap-1 shrink-0">
                             <span
-                              className={`px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wider ${
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
                                 tx.status === 'paid'
-                                  ? 'bg-emerald-600 text-white'
+                                  ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
                                   : tx.status === 'pending'
-                                    ? 'bg-[#EDF3FC] text-[#236BCE]'
-                                    : 'bg-red-600 text-white'
+                                    ? 'bg-[#D946EF]/20 border border-[#D946EF]/40 text-[#F0ABFC]'
+                                    : 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
                               }`}
                             >
                               {tx.status === 'paid' ? 'SUCCESSFUL' : isFailed ? (tx.status === 'cancelled' ? 'CANCELLED' : 'FAILED') : 'PENDING'}
@@ -6544,12 +6968,12 @@ export const AdminDashboard: React.FC = () => {
                             <span
                               className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
                                 wf === 'UPLOAD_COMPLETED'
-                                  ? 'bg-emerald-50 text-emerald-700'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
                                   : wf === 'UPLOAD_FAILED'
-                                    ? 'bg-orange-100 text-orange-800'
+                                    ? 'bg-orange-500/20 text-orange-200'
                                     : wf === 'UPLOAD_PROCESSING'
-                                      ? 'bg-blue-50 text-blue-700'
-                                      : 'bg-[#F5F7FA] text-[#5A6B82]'
+                                      ? 'bg-[#C8F900]/15 text-[#C8F900]'
+                                      : 'bg-[#151520] text-zinc-400'
                               }`}
                             >
                               {wf}
@@ -6570,7 +6994,7 @@ export const AdminDashboard: React.FC = () => {
                                     setReconcilingRef(null);
                                   }
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-[#071B3A] text-white text-[11px] font-bold"
+                                className="px-3 py-1 rounded-full zed-btn-gold text-[11px] font-extrabold"
                               >
                                 {reconcilingRef === tx.paymentReference ? 'Checking...' : 'Reconcile'}
                               </button>
@@ -6580,7 +7004,7 @@ export const AdminDashboard: React.FC = () => {
                       );
                     })}
                   {lipilaTransactions.length === 0 && (
-                    <p className="py-6 text-center text-xs text-[#5A6B82]">No server Lipila transactions yet.</p>
+                    <p className="py-6 text-center text-xs text-zinc-500">No server Lipila transactions yet.</p>
                   )}
                 </div>
               </div>
@@ -6660,30 +7084,30 @@ export const AdminDashboard: React.FC = () => {
 
                   return (
                     <div className="space-y-2.5">
-                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
                         Upload Payment Receipts ({combinedReceipts.length})
                       </h4>
-                      <div className="divide-y divide-[#DCE6F2] max-h-56 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
+                      <div className="divide-y divide-white/10 max-h-56 overflow-y-auto bg-[#0B0B12] border border-white/10 rounded-2xl px-3">
                         {filteredReceipts.map((p) => (
                           <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                             <div className="min-w-0">
-                              <p className="font-bold text-[#071B3A] truncate">
+                              <p className="font-bold text-white truncate">
                                 {p.title || p.uploadType} · K{p.amount} {p.currency}
                               </p>
-                              <p className="text-[11px] text-[#5A6B82] truncate">
-                                {p.paymentMethod} ({p.phoneNumber}) · <span className="font-mono">{p.paymentReference}</span>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {p.paymentMethod} ({p.phoneNumber}) · <span className="font-mono text-zinc-300">{p.paymentReference}</span>
                               </p>
                               {p.failureReason && (
-                                <p className="text-[10px] text-red-600 font-semibold truncate">{p.failureReason}</p>
+                                <p className="text-[10px] text-rose-300 font-semibold truncate">{p.failureReason}</p>
                               )}
                             </div>
                             <span
-                              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold capitalize shrink-0 ${
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize shrink-0 ${
                                 p.status === 'paid'
-                                  ? 'bg-emerald-50 text-emerald-700'
+                                  ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
                                   : p.status === 'pending'
-                                    ? 'bg-[#EDF3FC] text-[#236BCE]'
-                                    : 'bg-red-50 text-red-700'
+                                    ? 'bg-[#D946EF]/20 border border-[#D946EF]/40 text-[#F0ABFC]'
+                                    : 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
                               }`}
                             >
                               {p.status.replace('_', ' ')}
@@ -6691,7 +7115,7 @@ export const AdminDashboard: React.FC = () => {
                           </div>
                         ))}
                         {filteredReceipts.length === 0 && (
-                          <p className="py-5 text-center text-xs text-[#5A6B82]">No upload payment receipts match this filter.</p>
+                          <p className="py-5 text-center text-xs text-zinc-500">No upload payment receipts match this filter.</p>
                         )}
                       </div>
                     </div>
@@ -6699,20 +7123,20 @@ export const AdminDashboard: React.FC = () => {
                 })()}
 
                 <div className="space-y-2">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
                     Gateway Webhook Callback Logs ({lipilaWebhooks.length})
                   </h4>
-                  <div className="divide-y divide-[#DCE6F2] max-h-40 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
+                  <div className="divide-y divide-white/10 max-h-40 overflow-y-auto bg-[#0B0B12] border border-white/10 rounded-2xl px-3">
                     {lipilaWebhooks.slice(0, 15).map((wh) => (
                       <div key={wh.id} className="py-2 flex items-center justify-between text-[11px]">
-                        <span className="font-mono text-[#071B3A] truncate">{wh.paymentReference}</span>
-                        <span className="text-[#5A6B82] shrink-0">
+                        <span className="font-mono text-zinc-200 truncate">{wh.paymentReference}</span>
+                        <span className="text-zinc-400 shrink-0">
                           {wh.status} · {new Date(toMillis(wh.receivedAt)).toLocaleTimeString()}
                         </span>
                       </div>
                     ))}
                     {lipilaWebhooks.length === 0 && (
-                      <p className="py-4 text-center text-xs text-[#5A6B82]">No webhook callbacks logged yet.</p>
+                      <p className="py-4 text-center text-xs text-zinc-500">No webhook callbacks logged yet.</p>
                     )}
                   </div>
                 </div>
@@ -6725,19 +7149,19 @@ export const AdminDashboard: React.FC = () => {
             <form onSubmit={handleSaveLipilaConfig} className="ios-card p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                    <Key className="w-4 h-4 text-[#236BCE]" /> Payment Gateway Settings (Encrypted)
+                  <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                    <Key className="w-4 h-4 text-[#C8F900]" /> Payment Gateway Settings (Encrypted)
                   </h3>
-                  <p className="text-xs text-[#5A6B82]">
+                  <p className="text-xs text-zinc-400">
                     Configure live Mobile Money credentials. API keys &amp; secrets are AES-256-GCM encrypted on the server and never exposed to the browser.
                   </p>
                 </div>
-                <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] shrink-0 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs font-bold text-white shrink-0 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={lipilaEnabled}
                     onChange={(e) => setLipilaEnabled(e.target.checked)}
-                    className="accent-[#236BCE]"
+                    className="accent-[#C8F900]"
                   />
                   Gateway Enabled
                 </label>
@@ -6745,33 +7169,33 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Lipila API Base URL</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Lipila API Base URL</label>
                   <input
                     type="url"
                     required
                     value={lipilaApiUrl}
                     onChange={(e) => setLipilaApiUrl(e.target.value)}
                     placeholder="https://api.lipila.dev"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Verification Mode</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Verification Mode</label>
                   <select
                     value={lipilaVerificationMode}
                     onChange={(e) => setLipilaVerificationMode(e.target.value as LipilaAdminConfig['verificationMode'])}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="gateway_and_webhook">Gateway Poll + Webhook</option>
-                    <option value="gateway_poll_only">Gateway Poll Only</option>
-                    <option value="strict_webhook">Strict Webhook Verification</option>
+                    <option value="gateway_and_webhook" className="bg-[#151520] text-white">Gateway Poll + Webhook</option>
+                    <option value="gateway_poll_only" className="bg-[#151520] text-white">Gateway Poll Only</option>
+                    <option value="strict_webhook" className="bg-[#151520] text-white">Strict Webhook Verification</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="text-[11px] font-bold text-[#071B3A]">Webhook Callback URL</label>
+                  <label className="text-[11px] font-bold text-zinc-200">Webhook Callback URL</label>
                   {lipilaConfig?.callbackUrlRecommended && (
                     <button
                       type="button"
@@ -6780,7 +7204,7 @@ export const AdminDashboard: React.FC = () => {
                         navigator.clipboard?.writeText(lipilaConfig.callbackUrlRecommended || '').catch(() => {});
                         setStatusMessage('Copied recommended Lipila webhook callback URL.');
                       }}
-                      className="text-[11px] font-bold text-[#236BCE] inline-flex items-center gap-1 hover:underline"
+                      className="text-[11px] font-bold text-[#C8F900] inline-flex items-center gap-1 hover:underline"
                     >
                       <Copy className="w-3 h-3" /> Use Recommended
                     </button>
@@ -6791,48 +7215,48 @@ export const AdminDashboard: React.FC = () => {
                   value={lipilaWebhookUrl}
                   onChange={(e) => setLipilaWebhookUrl(e.target.value)}
                   placeholder={lipilaConfig?.callbackUrlRecommended || 'https://zedvevo.xyz/api/payments/lipila/webhook'}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Merchant Chat ID</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Merchant Chat ID</label>
                   <input
                     type="text"
                     value={lipilaMerchantChatId}
                     onChange={(e) => setLipilaMerchantChatId(e.target.value)}
                     placeholder="Merchant Chat ID"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Merchant ID</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Merchant ID</label>
                   <input
                     type="text"
                     value={lipilaMerchantId}
                     onChange={(e) => setLipilaMerchantId(e.target.value)}
                     placeholder="Optional Merchant ID"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Currency</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Currency</label>
                   <input
                     type="text"
                     value={lipilaCurrency}
                     onChange={(e) => setLipilaCurrency(e.target.value)}
                     placeholder="ZMW"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
 
-              <div className="space-y-2.5 pt-1 border-t border-[#DCE6F2]">
+              <div className="space-y-2.5 pt-1 border-t border-white/10">
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-1">
-                    <span className="font-bold text-[#071B3A]">Gateway API Key</span>
-                    <span className={lipilaConfig?.hasApiKey ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                    <span className="font-bold text-zinc-200">Gateway API Key</span>
+                    <span className={lipilaConfig?.hasApiKey ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
                       {lipilaConfig?.hasApiKey ? `Saved (${lipilaConfig.apiKeyMasked})` : 'Not set'}
                     </span>
                   </div>
@@ -6842,15 +7266,15 @@ export const AdminDashboard: React.FC = () => {
                     value={lipilaApiKeyInput}
                     onChange={(e) => setLipilaApiKeyInput(e.target.value)}
                     placeholder={lipilaConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter API Key'}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span className="font-bold text-[#071B3A]">API Secret</span>
-                      <span className={lipilaConfig?.hasApiSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                      <span className="font-bold text-zinc-200">API Secret</span>
+                      <span className={lipilaConfig?.hasApiSecret ? 'text-emerald-300 font-bold' : 'text-zinc-400'}>
                         {lipilaConfig?.hasApiSecret ? 'Saved' : 'Optional'}
                       </span>
                     </div>
@@ -6860,13 +7284,13 @@ export const AdminDashboard: React.FC = () => {
                       value={lipilaApiSecretInput}
                       onChange={(e) => setLipilaApiSecretInput(e.target.value)}
                       placeholder={lipilaConfig?.hasApiSecret ? 'Leave blank to keep' : 'Enter API Secret'}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span className="font-bold text-[#071B3A]">Webhook Secret</span>
-                      <span className={lipilaConfig?.hasWebhookSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                      <span className="font-bold text-zinc-200">Webhook Secret</span>
+                      <span className={lipilaConfig?.hasWebhookSecret ? 'text-emerald-300 font-bold' : 'text-zinc-400'}>
                         {lipilaConfig?.hasWebhookSecret
                           ? lipilaConfig.webhookSecretMasked
                             ? `Saved (${lipilaConfig.webhookSecretMasked})`
@@ -6880,7 +7304,7 @@ export const AdminDashboard: React.FC = () => {
                       value={lipilaWebhookSecretInput}
                       onChange={(e) => setLipilaWebhookSecretInput(e.target.value)}
                       placeholder={lipilaConfig?.hasWebhookSecret ? 'Leave blank to keep' : 'Enter Webhook Secret'}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
@@ -6890,8 +7314,8 @@ export const AdminDashboard: React.FC = () => {
                 <div
                   className={`rounded-xl p-3 text-xs border flex items-start gap-2 ${
                     lipilaTestResult.ok && lipilaTestResult.authenticated
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
+                      : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
                   }`}
                 >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -6908,7 +7332,7 @@ export const AdminDashboard: React.FC = () => {
                 <button
                   type="submit"
                   disabled={lipilaSaving}
-                  className="flex-1 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs"
+                  className="flex-1 zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 px-4 rounded-full text-xs"
                 >
                   {lipilaSaving ? 'Encrypting & Saving...' : 'Save Lipila Gateway Config'}
                 </button>
@@ -6916,9 +7340,9 @@ export const AdminDashboard: React.FC = () => {
                   type="button"
                   disabled={lipilaTesting}
                   onClick={handleTestLipila}
-                  className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+                  className="bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold py-2.5 px-4 rounded-full text-xs inline-flex items-center gap-1.5"
                 >
-                  <Wifi className="w-3.5 h-3.5 text-[#236BCE]" />
+                  <Wifi className="w-3.5 h-3.5 text-[#C8F900]" />
                   {lipilaTesting ? 'Testing...' : 'Test Connection'}
                 </button>
               </div>
@@ -6949,101 +7373,101 @@ export const AdminDashboard: React.FC = () => {
               className="ios-card p-6 space-y-4 h-fit"
             >
               <div className="flex items-center justify-between gap-3">
-                <h3 className="font-bold text-base text-[#071B3A]">Upload Fee, Pricing &amp; Network Configuration</h3>
-                <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] cursor-pointer">
+                <h3 className="font-bold text-base text-white">Upload Fee, Pricing &amp; Network Configuration</h3>
+                <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
                   <input
                     type="checkbox"
                     checked={sysRequireUploadFee}
                     onChange={(e) => setSysRequireUploadFee(e.target.checked)}
-                    className="accent-[#236BCE]"
+                    className="accent-[#C8F900]"
                   />
                   Require Upload Fee
                 </label>
               </div>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Set separate Song, Video, Album Upload, and Music Distribution charges in real time (enter 0 for free), Pro annual pricing, and creator commission split via Lipila.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Song Upload Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={songFee}
                     onChange={(e) => setSongFee(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Video Upload Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={videoFee}
                     onChange={(e) => setVideoFee(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Album Upload Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Album Upload Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={albumFee}
                     onChange={(e) => setAlbumFee(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Music Distribution Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Music Distribution Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={distributionFee}
                     onChange={(e) => setDistributionFee(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Annual Pro Plan (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Annual Pro Plan (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     value={annualFee}
                     onChange={(e) => setAnnualFee(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Commission (%)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Commission (%)</label>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     value={commission}
                     onChange={(e) => setCommission(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
+                <label className="block text-xs font-bold text-zinc-200 mb-1">Adsterra Pop-under Script URL</label>
                 <input
                   type="url"
                   value={popunderUrl}
                   onChange={(e) => setPopunderUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={financeSaving}
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-xl text-xs"
+                className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-3 rounded-full text-xs"
               >
                 {financeSaving ? 'Saving Payment & Network Settings...' : 'Save Payment & Network Settings'}
               </button>
@@ -7104,7 +7528,38 @@ export const AdminDashboard: React.FC = () => {
       )}
       {tab === 'appcreator24' && <AdminAppCreator24Section onSuccess={showSuccess} onError={showError} />}
 
-      {tab === 'supabase' && <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />}
+      {tab === 'supabase' && (
+        <div className="space-y-6">
+          <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3 border border-[#A855F7]/30">
+            <div>
+              <p className="text-xs font-extrabold text-white flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#FACC15]" />
+                Password Reset &amp; SMTP Delivery Status:{' '}
+                <span className={smtpStatus?.configured && smtpStatus?.lastTestOk ? 'text-emerald-300' : 'text-amber-300'}>
+                  {smtpStatus?.configured && smtpStatus?.lastTestOk
+                    ? 'Verified & Connected'
+                    : smtpStatus?.configured
+                    ? 'Saved — Test Pending'
+                    : 'SMTP Setup Needed'}
+                </span>
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                {smtpStatus?.supabaseAdminAuthReady
+                  ? 'SUPABASE_SECRET_KEY is active on server for direct SMTP password resets.'
+                  : 'Add SUPABASE_SECRET_KEY above (plus SMTP host/credentials in System Operations) for direct Zedvevo SMTP password resets without {} timeouts.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('system_ops')}
+              className="zed-btn-icon px-4 py-2 rounded-full text-xs font-extrabold shrink-0"
+            >
+              Configure SMTP in System Operations
+            </button>
+          </div>
+          <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />
+        </div>
+      )}
 
       {/* PLATFORM ACTIVITY & ADMIN AUDIT LOGS */}
       {tab === 'logs' && (() => {
@@ -7143,32 +7598,32 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-bold text-base text-[#071B3A]">
+                  <h3 className="font-bold text-base text-white">
                     Platform Database Activity &amp; Audit History ({filteredActivity.length})
                   </h3>
-                  <p className="text-xs text-[#5A6B82]">
+                  <p className="text-xs text-zinc-400">
                     Every user registration, role switch, upload, edit, permanent deletion, like, follow, play, comment, payment, membership, contribution, and admin setting change recorded live in production storage.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-60">
-                    <Search className="w-3.5 h-3.5 text-[#5A6B82]" />
+                  <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-full px-3.5 py-1.5 w-60">
+                    <Search className="w-3.5 h-3.5 text-zinc-400" />
                     <input
                       type="text"
                       value={logsSearch}
                       onChange={(e) => setLogsSearch(e.target.value)}
                       placeholder="Filter user, record ID, action..."
-                      className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+                      className="w-full bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                   <select
                     value={logsActionFilter}
                     onChange={(e) => setLogsActionFilter(e.target.value)}
-                    className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold text-[#071B3A]"
+                    className="bg-[#151520] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="all">All Action Types</option>
+                    <option value="all" className="bg-[#151520] text-white">All Action Types</option>
                     {uniqueActions.map((act) => (
-                      <option key={act} value={act}>
+                      <option key={act} value={act} className="bg-[#151520] text-white">
                         {act}
                       </option>
                     ))}
@@ -7177,39 +7632,39 @@ export const AdminDashboard: React.FC = () => {
                     type="button"
                     onClick={() => void loadServerAuditLogs(false)}
                     disabled={refreshingAuditLogs}
-                    className="inline-flex items-center gap-1.5 bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-full px-3.5 py-1.5 text-xs font-bold disabled:opacity-60"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${refreshingAuditLogs ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${refreshingAuditLogs ? 'animate-spin' : ''}`} />
                     Refresh Logs
                   </button>
                 </div>
               </div>
 
               {filteredActivity.length === 0 ? (
-                <p className="text-xs text-[#5A6B82] py-6 text-center">No matching activity records found yet.</p>
+                <p className="text-xs text-zinc-500 py-6 text-center">No matching activity records found yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2] max-h-[460px] overflow-y-auto pr-1">
+                <div className="divide-y divide-white/10 max-h-[460px] overflow-y-auto pr-1">
                   {filteredActivity.map((log) => (
                     <div key={log.id} className="py-3 space-y-1 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="px-2 py-0.5 rounded-lg bg-[#EDF3FC] text-[#236BCE] font-extrabold text-[10px] uppercase">
+                          <span className="px-2 py-0.5 rounded-full bg-[#C8F900]/15 border border-[#C8F900]/30 text-[#C8F900] font-extrabold text-[10px] uppercase">
                             {log.actionType.replace(/_/g, ' ')}
                           </span>
-                          <span className="font-mono text-[11px] font-bold text-[#071B3A] truncate">
+                          <span className="font-mono text-[11px] font-bold text-white truncate">
                             {log.targetType ? `${log.targetType}: ` : ''}
                             {log.affectedRecordId}
                           </span>
                         </div>
-                        <span className="text-[11px] text-[#5A6B82] shrink-0">
+                        <span className="text-[11px] text-zinc-400 shrink-0">
                           {new Date(toMillis(log.timestamp) || Date.now()).toLocaleString()}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[#5A6B82] break-all">
-                        User: <span className="font-mono text-[#071B3A]">{log.userId}</span>
+                      <p className="text-[11px] text-zinc-400 break-all">
+                        User: <span className="font-mono text-zinc-200">{log.userId}</span>
                         {log.adminId ? (
                           <>
-                            {' '}· Admin: <span className="font-mono text-[#071B3A]">{log.adminEmail || log.adminId}</span>
+                            {' '}· Admin: <span className="font-mono text-zinc-200">{log.adminEmail || log.adminId}</span>
                           </>
                         ) : null}
                         {log.details ? ` · ${log.details}` : ''}
@@ -7217,12 +7672,12 @@ export const AdminDashboard: React.FC = () => {
                       {(log.previousValues || log.newValues) && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
                           {log.previousValues && (
-                            <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-2 py-1 text-[#5A6B82] truncate">
+                            <div className="bg-[#151520] border border-white/10 rounded-lg px-2 py-1 text-zinc-400 truncate">
                               Prev: {log.previousValues}
                             </div>
                           )}
                           {log.newValues && (
-                            <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-2 py-1 text-emerald-900 truncate">
+                            <div className="bg-emerald-500/15 border border-emerald-400/35 rounded-lg px-2 py-1 text-emerald-200 truncate">
                               New: {log.newValues}
                             </div>
                           )}
@@ -7235,22 +7690,22 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-bold text-base text-[#071B3A]">Administrator Action Logs ({mergedAdminLogs.length})</h3>
+              <h3 className="font-bold text-base text-white">Administrator Action Logs ({mergedAdminLogs.length})</h3>
               {mergedAdminLogs.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No administrative actions logged yet.</p>
+                <p className="text-xs text-zinc-500">No administrative actions logged yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2] max-h-[420px] overflow-y-auto pr-1">
+                <div className="divide-y divide-white/10 max-h-[420px] overflow-y-auto pr-1">
                   {mergedAdminLogs.map((log) => (
                     <div key={log.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
                       <div className="min-w-0">
-                        <p className="font-bold text-[#071B3A]">{log.action}</p>
-                        <p className="text-[#5A6B82] break-words">
+                        <p className="font-bold text-white">{log.action}</p>
+                        <p className="text-zinc-400 break-words">
                           {log.targetType} {log.targetId ? `(${log.targetId})` : ''} {log.details ? `· ${log.details}` : ''}
                         </p>
                       </div>
                       <div className="text-right shrink-0 space-y-0.5">
-                        <span className="block text-[11px] font-semibold text-[#071B3A]">{log.adminEmail}</span>
-                        <span className="block text-[10px] text-[#5A6B82]">
+                        <span className="block text-[11px] font-semibold text-[#C8F900]">{log.adminEmail}</span>
+                        <span className="block text-[10px] text-zinc-400">
                           {new Date(toMillis(log.createdAt) || Date.now()).toLocaleString()}
                         </span>
                       </div>
@@ -7265,10 +7720,10 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Admin Edit / Re-Optimize Media Modal */}
       {adminEditingMedia && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-base font-extrabold text-white">
                 {adminEditingMedia.kind === 'song' ? 'Edit Song Details & Artwork' : 'Edit Video Metadata & Thumbnail'}
               </h3>
               <button
@@ -7278,26 +7733,26 @@ export const AdminDashboard: React.FC = () => {
                   setAdminMediaThumbPreview('');
                   setAdminEditingMedia(null);
                 }}
-                className="text-xs font-bold text-[#5A6B82]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Title</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Title</label>
               <input
                 type="text"
                 required
                 value={adminMediaTitle}
                 onChange={(e) => setAdminMediaTitle(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             {adminEditingMedia.kind === 'song' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Main Artist Name</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Main Artist Name</label>
                     <input
                       type="text"
                       required
@@ -7310,7 +7765,7 @@ export const AdminDashboard: React.FC = () => {
                         if (match) setAdminMediaArtistId(match.uid);
                       }}
                       placeholder="Main artist name"
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                     <datalist id="zedvevo-admin-artist-names">
                       {profiles.map((p) => (
@@ -7319,57 +7774,57 @@ export const AdminDashboard: React.FC = () => {
                     </datalist>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Featured Artists</label>
                     <input
                       type="text"
                       value={adminMediaFeaturing}
                       onChange={(e) => setAdminMediaFeaturing(e.target.value)}
                       placeholder="e.g. Slapdee, Chef 187"
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Producer</label>
                     <input
                       type="text"
                       value={adminMediaProducer}
                       onChange={(e) => setAdminMediaProducer(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Genre</label>
                     <input
                       type="text"
                       value={adminMediaGenre}
                       onChange={(e) => setAdminMediaGenre(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Album</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Album</label>
                     <input
                       type="text"
                       value={adminMediaAlbum}
                       onChange={(e) => setAdminMediaAlbum(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Release Date</label>
                     <input
                       type="date"
                       value={adminMediaReleaseDate}
                       onChange={(e) => setAdminMediaReleaseDate(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Plays / Views</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Song Plays / Views</label>
                     <input
                       type="number"
                       min={0}
@@ -7378,38 +7833,38 @@ export const AdminDashboard: React.FC = () => {
                       value={adminMediaPlays}
                       onChange={(e) => setAdminMediaPlays(e.target.value)}
                       placeholder="0"
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] tabular-nums"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white tabular-nums focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
-                    <input type="checkbox" checked={adminMediaPublished} onChange={(e) => setAdminMediaPublished(e.target.checked)} />
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" checked={adminMediaPublished} onChange={(e) => setAdminMediaPublished(e.target.checked)} className="accent-[#C8F900]" />
                     Published
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
-                    <input type="checkbox" checked={adminMediaDownloadPermitted} onChange={(e) => setAdminMediaDownloadPermitted(e.target.checked)} />
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" checked={adminMediaDownloadPermitted} onChange={(e) => setAdminMediaDownloadPermitted(e.target.checked)} className="accent-[#C8F900]" />
                     Allow Download
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
-                    <input type="checkbox" checked={adminMediaFeatured} onChange={(e) => setAdminMediaFeatured(e.target.checked)} />
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" checked={adminMediaFeatured} onChange={(e) => setAdminMediaFeatured(e.target.checked)} className="accent-[#C8F900]" />
                     Featured
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
-                    <input type="checkbox" checked={adminMediaEditorsPick} onChange={(e) => setAdminMediaEditorsPick(e.target.checked)} />
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" checked={adminMediaEditorsPick} onChange={(e) => setAdminMediaEditorsPick(e.target.checked)} className="accent-[#C8F900]" />
                     Editor&apos;s Pick
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
-                    <input type="checkbox" checked={adminMediaExclusive} onChange={(e) => setAdminMediaExclusive(e.target.checked)} />
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
+                    <input type="checkbox" checked={adminMediaExclusive} onChange={(e) => setAdminMediaExclusive(e.target.checked)} className="accent-[#C8F900]" />
                     Exclusive
                   </label>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics (Optional)</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Lyrics (Optional)</label>
                   <textarea
                     value={adminMediaLyrics}
                     onChange={(e) => setAdminMediaLyrics(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs h-20 resize-none text-[#142238]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs h-20 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
               </>
@@ -7418,68 +7873,72 @@ export const AdminDashboard: React.FC = () => {
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist / Creator Name</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Artist / Creator Name</label>
                     <input
                       type="text"
                       value={adminMediaArtistName}
                       onChange={(e) => setAdminMediaArtistName(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Channel Name</label>
+                    <label className="block text-xs font-bold text-zinc-200 mb-1">Channel Name</label>
                     <input
                       type="text"
                       value={adminMediaChannelName}
                       onChange={(e) => setAdminMediaChannelName(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1">Category</label>
                   <select
                     value={adminMediaCategory}
                     onChange={(e) => setAdminMediaCategory(e.target.value as VideoItem['category'])}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                    className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="music">Music Video</option>
-                    <option value="interview">Interview</option>
-                    <option value="documentary">Documentary</option>
-                    <option value="short">Short</option>
-                    <option value="live">Live Performance</option>
+                    <option value="music" className="bg-[#151520] text-white">Music Video</option>
+                    <option value="interview" className="bg-[#151520] text-white">Interview</option>
+                    <option value="documentary" className="bg-[#151520] text-white">Documentary</option>
+                    <option value="short" className="bg-[#151520] text-white">Short</option>
+                    <option value="live" className="bg-[#151520] text-white">Live Performance</option>
                   </select>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                     <input
                       type="checkbox"
                       checked={adminMediaPublished}
                       onChange={(e) => setAdminMediaPublished(e.target.checked)}
+                      className="accent-[#C8F900]"
                     />
                     Published
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                     <input
                       type="checkbox"
                       checked={adminMediaFeatured}
                       onChange={(e) => setAdminMediaFeatured(e.target.checked)}
+                      className="accent-[#C8F900]"
                     />
                     Featured
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                     <input
                       type="checkbox"
                       checked={adminMediaRecommended}
                       onChange={(e) => setAdminMediaRecommended(e.target.checked)}
+                      className="accent-[#C8F900]"
                     />
                     Recommended
                   </label>
-                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                  <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                     <input
                       type="checkbox"
                       checked={adminMediaDownloadPermitted}
                       onChange={(e) => setAdminMediaDownloadPermitted(e.target.checked)}
+                      className="accent-[#C8F900]"
                     />
                     Allow Download
                   </label>
@@ -7487,15 +7946,15 @@ export const AdminDashboard: React.FC = () => {
               </>
             )}
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Description / SEO Summary</label>
+              <label className="block text-xs font-bold text-zinc-200 mb-1">Description / SEO Summary</label>
               <textarea
                 value={adminMediaDesc}
                 onChange={(e) => setAdminMediaDesc(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs h-20 resize-none text-[#142238]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs h-20 resize-none text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
               />
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#F5F7FA] border border-[#DCE6F2] shrink-0">
+              <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#151520] border border-white/15 shrink-0">
                 <SmartImage
                   src={
                     adminMediaThumbPreview ||
@@ -7508,7 +7967,7 @@ export const AdminDashboard: React.FC = () => {
                   className="w-full h-full object-cover"
                 />
               </div>
-              <label className="flex-1 bg-[#F5F7FA] border border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+              <label className="flex-1 bg-[#151520] border border-dashed border-white/20 hover:border-[#C8F900] rounded-xl p-3 text-center text-xs font-bold text-white cursor-pointer transition-colors">
                 {adminMediaThumbFile
                   ? adminMediaThumbFile.name
                   : 'Replace Cover Artwork (Original Quality Preserved)'}
@@ -7528,7 +7987,7 @@ export const AdminDashboard: React.FC = () => {
             <button
               type="submit"
               disabled={adminMediaSaving}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+              className="w-full zed-btn-gold font-extrabold py-2.5 rounded-full text-xs"
             >
               {adminMediaSaving ? 'Saving Changes to Database...' : 'Save Changes'}
             </button>
@@ -7538,24 +7997,24 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Permanent Content Deletion Confirmation Modal */}
       {confirmDeleteTarget && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl border border-rose-400/35">
             <div className="flex items-start gap-3">
-              <span className="w-10 h-10 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+              <span className="w-10 h-10 rounded-2xl bg-rose-500/20 border border-rose-400/35 text-rose-300 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </span>
               <div>
-                <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-base font-extrabold text-white">
                   Confirm Permanent Deletion
                 </h3>
-                <p className="text-xs text-[#5A6B82] mt-1">
-                  You are about to permanently delete <span className="font-bold text-[#071B3A]">"{confirmDeleteTarget.title}"</span>
+                <p className="text-xs text-zinc-400 mt-1">
+                  You are about to permanently delete <span className="font-bold text-white">&quot;{confirmDeleteTarget.title}&quot;</span>
                   {confirmDeleteTarget.subtitle ? ` (${confirmDeleteTarget.subtitle})` : ''}.
                 </p>
               </div>
             </div>
-            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-900 space-y-1">
-              <p className="font-bold">This action cannot be undone:</p>
+            <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3 text-xs text-rose-200 space-y-1">
+              <p className="font-bold text-white">This action cannot be undone:</p>
               <p>
                 The database record, unreferenced audio and artwork files, playlist/album references, search listings, and chart placements will be permanently removed and logged in the audit history.
               </p>
@@ -7565,7 +8024,7 @@ export const AdminDashboard: React.FC = () => {
                 type="button"
                 disabled={confirmDeleteBusy}
                 onClick={() => setConfirmDeleteTarget(null)}
-                className="px-4 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A]"
+                className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white"
               >
                 Cancel
               </button>
@@ -7591,7 +8050,7 @@ export const AdminDashboard: React.FC = () => {
                     setConfirmDeleteBusy(false);
                   }
                 }}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                className="px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 {confirmDeleteBusy ? 'Deleting Permanently...' : 'Permanently Delete'}
@@ -7603,7 +8062,7 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Admin Edit User & Artist Account Modal */}
       {editingUserModal && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#05050A]/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -7637,17 +8096,17 @@ export const AdminDashboard: React.FC = () => {
             }}
             className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-[#E8EEF6] pb-3">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
-                <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                <h3 className="font-display text-base font-extrabold text-white">
                   Edit User &amp; Artist Account
                 </h3>
-                <p className="text-[11px] font-mono text-[#5A6B82]">{editingUserModal.uid}</p>
+                <p className="text-[11px] font-mono text-zinc-400">{editingUserModal.uid}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingUserModal(null)}
-                className="text-xs font-bold text-[#5A6B82]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
@@ -7655,69 +8114,69 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Display / Artist Name</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Display / Artist Name</label>
                 <input
                   type="text"
                   required
                   value={editingUserModal.displayName}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, displayName: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Username Handle</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Username Handle</label>
                 <input
                   type="text"
                   value={editingUserModal.username}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, username: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Account Email</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Account Email</label>
                 <input
                   type="email"
                   value={editingUserModal.email}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, email: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Account Role</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Account Role</label>
                 <select
                   value={editingUserModal.role}
                   onChange={(e) =>
                     setEditingUserModal({ ...editingUserModal, role: e.target.value as AccountRole })
                   }
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                 >
-                  <option value="listener">Music Listener / Fan</option>
-                  <option value="artist">Artist</option>
-                  <option value="creator">Content Creator</option>
-                  <option value="label">Record Label</option>
-                  <option value="influencer">Influencer</option>
+                  <option value="listener" className="bg-[#151520] text-white">Music Listener / Fan</option>
+                  <option value="artist" className="bg-[#151520] text-white">Artist</option>
+                  <option value="creator" className="bg-[#151520] text-white">Content Creator</option>
+                  <option value="label" className="bg-[#151520] text-white">Record Label</option>
+                  <option value="influencer" className="bg-[#151520] text-white">Influencer</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Genre / Niche</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Genre / Niche</label>
                 <input
                   type="text"
                   value={editingUserModal.genre}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, genre: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">City</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">City</label>
                 <input
                   type="text"
                   value={editingUserModal.city}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, city: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Followers Count</label>
+                <label className="block text-[11px] font-bold text-zinc-200 mb-1">Followers Count</label>
                 <input
                   type="number"
                   min={0}
@@ -7730,25 +8189,25 @@ export const AdminDashboard: React.FC = () => {
                       followersCount: Math.max(0, Math.floor(Number(e.target.value) || 0)),
                     })
                   }
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] tabular-nums"
+                  className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white tabular-nums focus:outline-none focus:border-[#C8F900]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Bio</label>
+              <label className="block text-[11px] font-bold text-zinc-200 mb-1">Bio</label>
               <textarea
                 rows={2}
                 value={editingUserModal.bio}
                 onChange={(e) => setEditingUserModal({ ...editingUserModal, bio: e.target.value })}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 resize-none focus:outline-none focus:border-[#C8F900]"
               />
             </div>
 
-            <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5 space-y-2.5">
+            <div className="bg-[#0B0B12] border border-white/10 rounded-2xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-[11px] font-bold text-[#071B3A] flex items-center gap-1.5">
-                  <Youtube className="w-3.5 h-3.5 text-rose-600" />
+                <label className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                  <Youtube className="w-3.5 h-3.5 text-rose-400" />
                   Real-Time YouTube Channel Link
                 </label>
                 {editingUserModal.youtubeChannelUrl && (
@@ -7763,7 +8222,7 @@ export const AdminDashboard: React.FC = () => {
                       setYtPreviewResult(null);
                       setYtPreviewError('');
                     }}
-                    className="text-[11px] font-bold text-rose-600 hover:underline"
+                    className="text-[11px] font-bold text-rose-300 hover:underline"
                   >
                     Clear Link
                   </button>
@@ -7779,7 +8238,7 @@ export const AdminDashboard: React.FC = () => {
                     setYtPreviewResult(null);
                   }}
                   placeholder="https://www.youtube.com/@artist or channel/UC..."
-                  className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                 />
                 <button
                   type="button"
@@ -7819,30 +8278,30 @@ export const AdminDashboard: React.FC = () => {
                       setYtPreviewLoading(false);
                     }
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap"
+                  className="px-3.5 py-2 rounded-full zed-btn-gold disabled:opacity-60 text-xs font-extrabold whitespace-nowrap"
                 >
                   {ytPreviewLoading ? 'Checking...' : 'Verify & Preview'}
                 </button>
               </div>
-              <p className="text-[11px] text-[#5A6B82]">
+              <p className="text-[11px] text-zinc-400">
                 Videos from this linked YouTube channel appear live on the artist&apos;s public and profile video sections.
               </p>
               {ytPreviewError && (
-                <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                <p className="text-[11px] font-semibold text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-xl px-2.5 py-1.5">
                   {ytPreviewError}
                 </p>
               )}
               {ytPreviewResult && (
-                <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5 space-y-2">
+                <div className="bg-[#151520] border border-white/15 rounded-xl p-2.5 space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-[#071B3A] truncate">
+                    <span className="font-bold text-white truncate">
                       {ytPreviewResult.channel.title} ({ytPreviewResult.videos.length} live videos found)
                     </span>
                     <a
                       href={ytPreviewResult.channel.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[#236BCE] font-bold inline-flex items-center gap-1 shrink-0"
+                      className="text-[#C8F900] font-bold inline-flex items-center gap-1 shrink-0"
                     >
                       Open <ExternalLink className="w-3 h-3" />
                     </a>
@@ -7852,11 +8311,11 @@ export const AdminDashboard: React.FC = () => {
                       <img
                         src={vid.thumbnailUrl}
                         alt={vid.title}
-                        className="w-12 h-7 rounded object-cover bg-[#071B3A] shrink-0"
+                        className="w-12 h-7 rounded object-cover bg-[#05050A] shrink-0 border border-white/10"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-[#071B3A] truncate">{vid.title}</p>
-                        <p className="text-[10px] text-[#5A6B82] tabular-nums">
+                        <p className="font-semibold text-white truncate">{vid.title}</p>
+                        <p className="text-[10px] text-zinc-400 tabular-nums">
                           {formatViewsMetric(vid.viewCount || 0)}
                           {vid.duration ? ` · ${vid.duration}` : ''}
                         </p>
@@ -7868,47 +8327,52 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+              <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editingUserModal.verified}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, verified: e.target.checked })}
+                  className="accent-[#C8F900]"
                 />
                 Verified Badge
               </label>
-              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+              <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editingUserModal.featured}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, featured: e.target.checked })}
+                  className="accent-[#C8F900]"
                 />
                 Featured Profile
               </label>
-              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+              <label className="flex items-center gap-2 bg-[#151520] border border-white/10 rounded-xl px-3 py-2 font-semibold text-white cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editingUserModal.isSubscribed}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, isSubscribed: e.target.checked })}
+                  className="accent-[#C8F900]"
                 />
                 Pro Subscription Active
               </label>
-              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-amber-800">
+              <label className="flex items-center gap-2 bg-amber-500/15 border border-amber-400/35 rounded-xl px-3 py-2 font-semibold text-amber-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editingUserModal.suspended}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, suspended: e.target.checked })}
+                  className="accent-[#C8F900]"
                 />
                 Suspended
               </label>
             </div>
 
-            <label className="flex items-center gap-2 bg-[#EDF3FC] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]">
+            <label className="flex items-center gap-2 bg-[#D946EF]/15 border border-[#D946EF]/35 rounded-xl px-3 py-2 text-xs font-bold text-[#F0ABFC] cursor-pointer">
               <input
                 type="checkbox"
                 checked={editingUserModal.propagateArtistName}
                 onChange={(e) =>
                   setEditingUserModal({ ...editingUserModal, propagateArtistName: e.target.checked })
                 }
+                className="accent-[#C8F900]"
               />
               Propagate updated name across this creator&apos;s songs, albums, and videos
             </label>
@@ -7916,7 +8380,7 @@ export const AdminDashboard: React.FC = () => {
             <button
               type="submit"
               disabled={editingUserSaving}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs"
+              className="w-full zed-btn-gold disabled:opacity-60 font-extrabold py-2.5 rounded-full text-xs"
             >
               {editingUserSaving ? 'Saving Account to Database...' : 'Save Account Changes'}
             </button>

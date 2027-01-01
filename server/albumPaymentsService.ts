@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import {
   fetchExistingSupabasePayload,
   listSupabaseRows,
-  resolveReadClient,
   resolveWriteClient,
+  upsertLipilaTransactionRowInSupabase,
 } from './supabaseService.ts';
 
 export const ALBUM_UPLOAD_FEE_ZMW = 75;
@@ -117,9 +117,82 @@ export async function getAlbumPaymentTx(referenceId: string): Promise<AlbumPayme
 }
 
 export async function saveAlbumPaymentTx(tx: AlbumPaymentTransaction, sbToken?: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const nextTx: AlbumPaymentTransaction = { ...tx, updatedAt: nowIso };
   const map = await readAlbumTxMap();
-  map[tx.paymentReference] = { ...tx, updatedAt: new Date().toISOString() };
+  map[nextTx.paymentReference] = nextTx;
   await writeAlbumTxMap(map, sbToken);
+
+  const writeCtx = resolveWriteClient(sbToken);
+  if (writeCtx) {
+    try {
+      const { error } = await writeCtx.client.from('album_payment_transactions').upsert(
+        [
+          {
+            payment_reference: nextTx.paymentReference,
+            album_id: nextTx.albumId,
+            user_id: nextTx.userId,
+            user_email: nextTx.userEmail || null,
+            artist_name: nextTx.artistName || null,
+            album_title: nextTx.albumTitle || null,
+            album_type: nextTx.albumType || 'Full Album',
+            track_count: Number(nextTx.trackCount || 0),
+            amount: Number(nextTx.amount || 0),
+            currency: nextTx.currency || ALBUM_CURRENCY,
+            payment_method: nextTx.paymentMethod || 'Mobile Money',
+            phone_number: nextTx.phoneNumber || null,
+            status: nextTx.status,
+            provider_transaction_id: nextTx.providerTransactionId || null,
+            checkout_url: nextTx.checkoutUrl || null,
+            failure_reason: nextTx.failureReason || null,
+            admin_bypass: Boolean(nextTx.adminBypass),
+            verified_at: nextTx.verifiedAt || null,
+            created_at: nextTx.createdAt || nowIso,
+            updated_at: nowIso,
+          },
+        ],
+        { onConflict: 'payment_reference' }
+      );
+      if (error && error.code !== 'PGRST205' && error.code !== '42P01') {
+        console.warn('[album-tx] album_payment_transactions upsert warning:', error.message);
+      }
+    } catch (err) {
+      console.warn('[album-tx] album_payment_transactions error:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const mirrorRes = await upsertLipilaTransactionRowInSupabase(
+    {
+      id: nextTx.paymentReference,
+      paymentReference: nextTx.paymentReference,
+      providerTransactionId: nextTx.providerTransactionId,
+      userId: nextTx.userId || '',
+      userEmail: nextTx.userEmail || '',
+      uploadId: nextTx.albumId || 'album_upload',
+      uploadType: 'album',
+      title: `Album · ${nextTx.albumTitle || 'Untitled'}`,
+      amount: Number(nextTx.amount || 0),
+      currency: nextTx.currency || ALBUM_CURRENCY,
+      paymentMethod: nextTx.paymentMethod || 'Mobile Money',
+      phoneNumber: nextTx.phoneNumber || '',
+      status: nextTx.status === 'admin_free' ? 'paid' : nextTx.status,
+      workflowStatus:
+        nextTx.status === 'paid' || nextTx.status === 'admin_free'
+          ? 'UPLOAD_COMPLETED'
+          : nextTx.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+      failureReason: nextTx.failureReason,
+      statusMessage: nextTx.statusMessage,
+      verifiedAt: nextTx.verifiedAt,
+      createdAt: nextTx.createdAt || nowIso,
+      updatedAt: nowIso,
+    },
+    sbToken ? { userAccessToken: sbToken } : undefined
+  ).catch((err) => ({ ok: false, error: String(err) }));
+  if (!mirrorRes.ok) {
+    console.warn('[album-tx] lipila_transactions upsert warning:', mirrorRes.error);
+  }
 }
 
 export async function listAlbumPaymentTxs(filter?: { userId?: string }): Promise<AlbumPaymentTransaction[]> {

@@ -206,6 +206,12 @@ import {
   fulfillAlbumPaymentFromWebhook,
   registerSeoAndAlbumRoutes,
 } from './server/seoAndAlbumRoutes.ts';
+import {
+  getPublicSmtpStatus,
+  saveSmtpConfig,
+  sendPasswordResetViaServer,
+  testSmtpConnection,
+} from './server/smtpService.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -1040,6 +1046,7 @@ const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: '
 const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
 const awardsVoteRateLimiter = createRateLimiter({ windowMs: 60_000, max: 15, label: 'awards voting' });
 const awardsNominationRateLimiter = createRateLimiter({ windowMs: 60_000, max: 10, label: 'nominee registration' });
+const passwordResetRateLimiter = createRateLimiter({ windowMs: 60_000, max: 10, label: 'password reset' });
 
 type LipilaPaymentStatus =
   | 'pending'
@@ -8731,7 +8738,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const ledger = readLedger();
         ledger.transactions[paymentReference] = txRecord;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(txRecord, undefined, req.authToken);
+        await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
         await persistLipilaTxToFirestore(txRecord, req.authToken);
         broadcastPaymentSync(txRecord);
 
@@ -8829,7 +8836,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken);
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(txRecord, req.authToken);
       broadcastPaymentSync(txRecord);
 
@@ -8876,7 +8883,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken).catch(() => {});
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
       broadcastPaymentSync(txRecord);
 
       res.status(502).json({
@@ -9029,7 +9036,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.updatedAt = nowIso;
         ledger.transactions[referenceId] = tx;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+        await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
         await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {});
         broadcastPaymentSync(tx);
         res.json({
@@ -9079,7 +9086,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.gatewayResponse = gw.raw;
         tx.updatedAt = nowIso;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(tx, undefined, req.authToken);
+        await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
         await persistLipilaTxToFirestore(tx, req.authToken);
         broadcastPaymentSync(tx);
         res.status(400).json({
@@ -9114,7 +9121,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.uploadAuthProof = proofToken;
       tx.gatewayResponse = gw.raw;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken);
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
       void sendWebPushToTopic('admin', {
@@ -9199,7 +9206,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     tx.updatedAt = nowIso;
     writeLedger(ledger);
     if ((finalTerminalFail && prevStatus !== finalStatus) || (!keepPrevFailure && prevStatus !== finalStatus)) {
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken);
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
     }
@@ -9262,7 +9269,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.updatedAt = new Date().toISOString();
       ledger.transactions[tx.paymentReference] = tx;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
       broadcastPaymentSync(tx);
     }
     res.json({ ok: true, paymentReference: check.payload.paymentReference, workflowStatus: 'UPLOAD_COMPLETED' });
@@ -9357,7 +9364,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     tx.updatedAt = nowIso;
     ledger.transactions[cleanRef] = tx;
     writeLedger(ledger);
-    await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+    await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
     broadcastPaymentSync(tx);
     res.json({ ok: true, transaction: { ...tx, gatewayResponse: undefined } });
   }));
@@ -16761,10 +16768,97 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return txs[referenceId] || null;
   }
 
-  async function saveAwardTxInSupabase(referenceId: string, tx: Record<string, unknown>): Promise<boolean> {
+  async function mirrorAwardVoteTxToSqlTables(
+    referenceId: string,
+    tx: Record<string, unknown>,
+    sbToken?: string
+  ): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const statusRaw = String(tx.status || 'pending');
+    const safeStatus = [
+      'pending',
+      'paid',
+      'insufficient_funds',
+      'declined',
+      'cancelled',
+      'timeout',
+      'failed',
+    ].includes(statusRaw)
+      ? statusRaw
+      : 'pending';
+    const writeCtx = resolveWriteClient(sbToken);
+    if (writeCtx) {
+      try {
+        const { error } = await writeCtx.client.from('award_vote_transactions').upsert(
+          [
+            {
+              payment_reference: referenceId,
+              user_id: String(tx.userId || '').trim() || null,
+              user_email: String(tx.userEmail || '').trim() || null,
+              campaign_id: String(tx.campaignId || '').trim() || null,
+              category_id: String(tx.categoryId || '').trim() || null,
+              nominee_id: String(tx.nomineeId || '').trim() || null,
+              vote_quantity: Math.max(1, Math.round(Number(tx.voteQuantity || 1))),
+              amount: Number(tx.amount || 0),
+              currency: String(tx.currency || 'ZMW').slice(0, 12),
+              payment_method: String(tx.paymentMethod || tx.method || 'Mobile Money').slice(0, 80),
+              phone_number: String(tx.phoneNumber || '').trim() || null,
+              status: safeStatus,
+              fulfilled: Boolean(tx.fulfilled),
+              provider_transaction_id: String(tx.providerTransactionId || '').trim() || null,
+              failure_reason: String(tx.failureReason || '').trim() || null,
+              verified_at: tx.verifiedAt ? String(tx.verifiedAt) : null,
+              payload: tx,
+              created_at: String(tx.createdAt || nowIso),
+              updated_at: String(tx.updatedAt || nowIso),
+            },
+          ],
+          { onConflict: 'payment_reference' }
+        );
+        if (error && error.code !== 'PGRST205' && error.code !== '42P01') {
+          console.warn('[award-tx] award_vote_transactions upsert warning:', error.message);
+        }
+      } catch {
+        // Non-fatal fallback to app_settings
+      }
+    }
+    const mirrorRes = await upsertLipilaTransactionRowInSupabase(
+      {
+        id: referenceId,
+        paymentReference: referenceId,
+        providerTransactionId: tx.providerTransactionId,
+        userId: tx.userId || '',
+        userEmail: tx.userEmail || '',
+        uploadId: tx.nomineeId || 'award_vote',
+        uploadType: 'award_vote',
+        title: `Award Vote · ${String(tx.nomineeName || tx.nomineeId || 'Nominee')}`,
+        amount: Number(tx.amount || 0),
+        currency: String(tx.currency || 'ZMW'),
+        paymentMethod: String(tx.paymentMethod || tx.method || 'Mobile Money'),
+        phoneNumber: String(tx.phoneNumber || ''),
+        status: safeStatus,
+        workflowStatus:
+          safeStatus === 'paid'
+            ? 'UPLOAD_COMPLETED'
+            : safeStatus === 'pending'
+              ? 'PENDING_PAYMENT'
+              : 'PAYMENT_FAILED',
+        failureReason: tx.failureReason,
+        verifiedAt: tx.verifiedAt,
+        createdAt: tx.createdAt || nowIso,
+        updatedAt: tx.updatedAt || nowIso,
+      },
+      sbToken ? { userAccessToken: sbToken } : undefined
+    ).catch((err) => ({ ok: false, error: String(err) }));
+    if (!mirrorRes.ok) {
+      console.warn('[award-tx] lipila_transactions upsert warning:', mirrorRes.error);
+    }
+  }
+
+  async function saveAwardTxInSupabase(referenceId: string, tx: Record<string, unknown>, sbToken?: string): Promise<boolean> {
     if (!referenceId) return false;
     try {
-      await hydrateSupabaseSecretConfig();
+      await hydrateSupabaseSecretConfig(sbToken);
       const txs = await readAwardTxStoreFromSupabase();
       txs[referenceId] = tx;
       const entries = Object.entries(txs).sort((a, b) => {
@@ -16777,6 +16871,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const res = await pushBatchToSupabase({
         app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: new Date().toISOString() }],
       });
+      void mirrorAwardVoteTxToSqlTables(referenceId, tx, sbToken).catch(() => {});
       return res.ok;
     } catch {
       return false;
@@ -16900,6 +16995,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (!writeRes.ok) {
         return { ok: false, error: writeRes.error || 'Failed to save vote in Supabase.' };
       }
+
+      void mirrorAwardVoteTxToSqlTables(
+        params.paymentReference,
+        mergedTx,
+        params.authToken && SUPABASE_JWT_HEADER_RE.test(params.authToken) ? params.authToken : undefined
+      ).catch(() => {});
 
       publicCatalogCache = null;
       const publicBatch = { ...batch };
@@ -20392,7 +20493,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     const ledger = readLedger();
                     ledger.transactions[matchedTx.paymentReference] = matchedTx;
                     writeLedger(ledger);
-                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
                   } else if (gw.ok && gw.status === 'paid') {
@@ -20405,7 +20506,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     const ledger = readLedger();
                     ledger.transactions[matchedTx.paymentReference] = matchedTx;
                     writeLedger(ledger);
-                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
                   } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
@@ -20419,7 +20520,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     const ledger = readLedger();
                     ledger.transactions[matchedTx.paymentReference] = matchedTx;
                     writeLedger(ledger);
-                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
                   }
@@ -23105,7 +23206,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           statusMessage: detailedErrorMsg || gatewayMsg || 'Payment request was rejected by Lipila.',
           createdAt: nowIso,
           updatedAt: nowIso,
-        });
+        }, extractSupabaseToken(req));
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
           error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the membership payment request.',
@@ -23128,7 +23229,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         statusMessage: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
         createdAt: nowIso,
         updatedAt: nowIso,
-      });
+      }, extractSupabaseToken(req));
 
       res.json({
         configured: true,
@@ -23195,7 +23296,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.updatedAt = nowIso;
       tx.failureReason = undefined;
       tx.statusMessage = 'Membership payment confirmed!';
-      await saveMembershipTransaction(tx);
+      await saveMembershipTransaction(tx, extractSupabaseToken(req));
       const membership = await activateArtistMembership({
         userId: tx.userId,
         email: tx.email,
@@ -23237,7 +23338,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = `Payment verification failed: Lipila response did not match K${tx.amount} ZMW requirements.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
-      await saveMembershipTransaction(tx);
+      await saveMembershipTransaction(tx, extractSupabaseToken(req));
       res.status(400).json({
         status: 'failed',
         verified: false,
@@ -23253,7 +23354,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = gw.message || `Payment ${gw.status}.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
-      await saveMembershipTransaction(tx);
+      await saveMembershipTransaction(tx, extractSupabaseToken(req));
       res.json({
         status: tx.status,
         verified: false,
@@ -24735,7 +24836,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         statusMessage: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
         createdAt: nowIso,
         updatedAt: nowIso,
-      });
+      }, extractSupabaseToken(req));
 
       res.json({
         ok: true,
@@ -24810,7 +24911,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.updatedAt = nowIso;
       tx.failureReason = undefined;
       tx.statusMessage = 'Thank you! Your contribution has been received.';
-      await saveContributionTx(tx);
+      await saveContributionTx(tx, extractSupabaseToken(req));
       void sendWebPushToTopic('admin', {
         title: `New Contribution: ${tx.currency} ${tx.localAmount}`,
         body: `${tx.supporterName} contributed via ${tx.method} (${tx.countryName}).`,
@@ -24851,7 +24952,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = `Payment verification failed: Lipila response did not match ${expectedCurrency} ${expectedChargeAmount} requirements.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
-      await saveContributionTx(tx);
+      await saveContributionTx(tx, extractSupabaseToken(req));
       res.status(400).json({
         status: 'failed',
         verified: false,
@@ -24867,7 +24968,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = gw.message || `Contribution ${gw.status}.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
-      await saveContributionTx(tx);
+      await saveContributionTx(tx, extractSupabaseToken(req));
       res.json({
         status: tx.status,
         verified: false,
@@ -25309,6 +25410,90 @@ ${rssItems.join('\n')}
     res.json({ ok: sent, sent });
   }));
 
+  // =========================================================================
+  // SMTP CONFIGURATION, LIVE TEST & PASSWORD RESET DELIVERY
+  // =========================================================================
+  app.get('/api/admin/smtp/status', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can view SMTP configuration.' });
+      return;
+    }
+    const status = await getPublicSmtpStatus(extractSupabaseToken(req));
+    res.json({ ok: true, status });
+  }));
+
+  app.post('/api/admin/smtp/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can configure SMTP settings.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      host?: string;
+      port?: number;
+      secure?: boolean;
+      user?: string;
+      pass?: string;
+      fromEmail?: string;
+      fromName?: string;
+      clearPassword?: boolean;
+    };
+    const result = await saveSmtpConfig(
+      {
+        host: typeof body.host === 'string' ? body.host : undefined,
+        port: body.port !== undefined ? Number(body.port) : undefined,
+        secure: typeof body.secure === 'boolean' ? body.secure : undefined,
+        user: typeof body.user === 'string' ? body.user : undefined,
+        pass: typeof body.pass === 'string' ? body.pass : undefined,
+        fromEmail: typeof body.fromEmail === 'string' ? body.fromEmail : undefined,
+        fromName: typeof body.fromName === 'string' ? body.fromName : undefined,
+        clearPassword: body.clearPassword === true,
+      },
+      req.userEmail || req.uid || 'admin',
+      extractSupabaseToken(req)
+    );
+    void recordServerAdminLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Updated Custom SMTP Configuration',
+      targetType: 'integration',
+      targetId: 'smtp',
+      details: `host=${result.status.host || 'unset'}:${result.status.port}, verifyOk=${Boolean(result.verifyOk)}`,
+    }).catch(() => {});
+    broadcastRealtimeEvent({
+      table: 'app_settings',
+      eventType: 'UPDATE',
+      id: 'smtp_config_live',
+      record: { id: 'smtp_config_live', updatedAt: new Date().toISOString() },
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.post('/api/admin/smtp/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can test SMTP delivery.' });
+      return;
+    }
+    const to = typeof (req.body as { to?: unknown } | null)?.to === 'string'
+      ? String((req.body as { to?: string }).to).trim()
+      : undefined;
+    const result = await testSmtpConnection(to, req.userEmail || req.uid || 'admin', extractSupabaseToken(req));
+    broadcastRealtimeEvent({
+      table: 'app_settings',
+      eventType: 'UPDATE',
+      id: 'smtp_config_live',
+      record: { id: 'smtp_config_live', updatedAt: new Date().toISOString() },
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.post('/api/auth/password-reset', passwordResetRateLimiter, safeAsync(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { email?: unknown; redirectTo?: unknown };
+    const email = typeof body.email === 'string' ? body.email : '';
+    const redirectTo = typeof body.redirectTo === 'string' ? body.redirectTo : undefined;
+    const result = await sendPasswordResetViaServer(email, redirectTo);
+    res.status(result.status).json(result);
+  }));
+
   registerSeoAndAlbumRoutes(app, {
     requireFirebaseAuth,
     isVerifiedAdminRequest,
@@ -25323,6 +25508,10 @@ ${rssItems.join('\n')}
     sendWebPushToTopic,
     recordServerActivityLog,
     getDynamicUploadPricing,
+    broadcastRealtimeEvent: (ev) => broadcastRealtimeEvent(ev as Parameters<typeof broadcastRealtimeEvent>[0]),
+    invalidatePublicCatalogCache: () => {
+      publicCatalogCache = null;
+    },
   });
 
   app.use('/api', (_req: Request, res: Response) => {

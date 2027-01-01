@@ -65,10 +65,10 @@ interface DistributionStudioPanelProps {
 }
 
 function statusBadgeClass(status: string): string {
-  if (status === 'live') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-  if (status === 'submitted' || status === 'in_review') return 'bg-sky-100 text-sky-800 border-sky-200';
-  if (status === 'needs_changes') return 'bg-rose-100 text-rose-800 border-rose-200';
-  return 'bg-amber-100 text-amber-800 border-amber-200';
+  if (status === 'live') return 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35';
+  if (status === 'submitted' || status === 'in_review') return 'bg-[#D946EF]/15 text-[#F0ABFC] border-[#D946EF]/35';
+  if (status === 'needs_changes') return 'bg-rose-500/15 text-rose-200 border-rose-400/35';
+  return 'bg-amber-500/15 text-amber-200 border-amber-400/35';
 }
 
 function fmtDate(iso?: string): string {
@@ -381,11 +381,11 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
 
   return (
     <div id="zedvevo-distribution-studio" className="space-y-6">
-      {/* KPI Summary Row (Native iOS-style white cards matching Zedvevo Dashboard) */}
+      {/* KPI Summary Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Access Status</p>
-          <p className="text-sm font-extrabold text-emerald-700 flex items-center gap-1.5 mt-1">
+          <p className="text-[11px] font-semibold text-zinc-400">Access Status</p>
+          <p className="text-sm font-extrabold text-[#C8F900] flex items-center gap-1.5 mt-1">
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span className="truncate">
               {isAdmin && !entitlement ? 'Admin Free Active' : 'Permanent Active'}
@@ -393,19 +393,19 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Catalog Songs Ready</p>
-          <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums mt-0.5">{myTracks.length}</p>
+          <p className="text-[11px] font-semibold text-zinc-400">Catalog Songs Ready</p>
+          <p className="text-2xl font-extrabold text-white tabular-nums mt-0.5">{myTracks.length}</p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Submitted / In Review</p>
-          <p className="text-2xl font-extrabold text-[#236BCE] tabular-nums mt-0.5">
+          <p className="text-[11px] font-semibold text-zinc-400">Submitted / In Review</p>
+          <p className="text-2xl font-extrabold text-[#F0ABFC] tabular-nums mt-0.5">
             {releaseStats.submitted + releaseStats.in_review}
           </p>
         </div>
         <div className="ios-card p-4 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-[#5A6B82]">Live Releases</p>
-            <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-0.5">{releaseStats.live}</p>
+            <p className="text-[11px] font-semibold text-zinc-400">Live Releases</p>
+            <p className="text-2xl font-extrabold text-[#C8F900] tabular-nums mt-0.5">{releaseStats.live}</p>
           </div>
           <button
             type="button"
@@ -414,7 +414,7 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
               void loadReleases();
             }}
             title="Refresh distribution status"
-            className="p-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] shrink-0 transition-colors"
+            className="p-2.5 rounded-xl bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white shrink-0 transition-colors"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -426,10 +426,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         <button
           type="button"
           onClick={() => setStudioSection('release_builder')}
-          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
             studioSection === 'release_builder'
-              ? 'bg-[#071B3A] text-white shadow-sm'
-              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+              ? 'bg-[#C8F900] text-[#05050A] shadow-sm'
+              : 'text-zinc-400 hover:bg-[#151520] hover:text-white'
           }`}
         >
           <Upload className="w-4 h-4" />
@@ -438,10 +438,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         <button
           type="button"
           onClick={() => setStudioSection('my_releases')}
-          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
             studioSection === 'my_releases'
-              ? 'bg-[#071B3A] text-white shadow-sm'
-              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+              ? 'bg-[#C8F900] text-[#05050A] shadow-sm'
+              : 'text-zinc-400 hover:bg-[#151520] hover:text-white'
           }`}
         >
           <Layers className="w-4 h-4" />
@@ -450,10 +450,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         <button
           type="button"
           onClick={() => setStudioSection('stores')}
-          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
             studioSection === 'stores'
-              ? 'bg-[#071B3A] text-white shadow-sm'
-              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+              ? 'bg-[#C8F900] text-[#05050A] shadow-sm'
+              : 'text-zinc-400 hover:bg-[#151520] hover:text-white'
           }`}
         >
           <Store className="w-4 h-4" />
@@ -465,8 +465,8 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         <div
           className={`rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center gap-2 ${
             feedback.kind === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-rose-200 bg-rose-50 text-rose-900'
+              ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+              : 'border-rose-400/35 bg-rose-500/15 text-rose-200'
           }`}
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -477,12 +477,12 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
       {/* TAB 1: In-App Release Builder */}
       {studioSection === 'release_builder' && (
         <section className="ios-card p-6 sm:p-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF3FC] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
             <div>
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-lg font-extrabold text-white">
                 {editingId ? 'Edit Release Package' : 'Submit a Release for Distribution'}
               </h3>
-              <p className="text-xs text-[#5A6B82] mt-0.5">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 Everything happens right inside Zedvevo. Attach songs from your catalog, upload cover art, pick target stores, and submit.
               </p>
             </div>
@@ -490,20 +490,20 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
               <button
                 type="button"
                 onClick={resetForm}
-                className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1"
+                className="px-3.5 py-2 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1"
               >
-                <Plus className="w-3.5 h-3.5" /> Start Fresh Release
+                <Plus className="w-3.5 h-3.5 text-[#C8F900]" /> Start Fresh Release
               </button>
             )}
           </div>
 
           {/* Step 1: Select Songs from Zedvevo Catalog */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
               1. Attach Songs from Your Zedvevo Catalog ({selectedTrackIds.length} selected)
             </label>
             {myTracks.length === 0 ? (
-              <div className="rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] p-4 text-xs text-[#5A6B82]">
+              <div className="rounded-2xl bg-[#151520] border border-white/10 p-4 text-xs text-zinc-400">
                 No uploaded songs found in your catalog yet. You can still submit your release package below or upload songs in Artist Studio first.
               </div>
             ) : (
@@ -517,28 +517,28 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                       onClick={() => toggleTrack(tr.id)}
                       className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
                         active
-                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A] shadow-sm'
-                          : 'bg-[#F8FAFD] border-[#DCE6F2] text-[#142238] hover:border-[#236BCE]/50'
+                          ? 'bg-[#C8F900]/15 border-[#C8F900] text-white shadow-sm'
+                          : 'bg-[#151520] border-white/10 text-zinc-200 hover:border-white/25'
                       }`}
                     >
                       {tr.coverUrl ? (
                         <img
                           src={tr.coverUrl}
                           alt={tr.title}
-                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-[#DCE6F2]"
+                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-white/10"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-lg bg-[#EDF3FC] flex items-center justify-center shrink-0">
-                          <Music2 className="w-4 h-4 text-[#236BCE]" />
+                        <div className="w-10 h-10 rounded-lg bg-[#0B0B12] flex items-center justify-center shrink-0">
+                          <Music2 className="w-4 h-4 text-[#C8F900]" />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold truncate">{tr.title}</p>
-                        <p className="text-[10px] text-[#5A6B82] truncate">
+                        <p className="text-xs font-bold truncate text-white">{tr.title}</p>
+                        <p className="text-[10px] text-zinc-400 truncate">
                           {tr.genre || 'Music'} {active ? '· Selected' : ''}
                         </p>
                       </div>
-                      {active && <CheckCircle2 className="w-4 h-4 text-[#236BCE] shrink-0" />}
+                      {active && <CheckCircle2 className="w-4 h-4 text-[#C8F900] shrink-0" />}
                     </button>
                   );
                 })}
@@ -548,17 +548,17 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
 
           {/* Step 2: Artwork + Metadata */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
               2. Cover Artwork &amp; Release Details
             </label>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <label className="aspect-square rounded-2xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFD] hover:border-[#236BCE] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative transition-colors">
+              <label className="aspect-square rounded-2xl border-2 border-dashed border-white/15 bg-[#151520] hover:border-[#C8F900] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative transition-colors">
                 {coverArtUrl ? (
                   <img src={coverArtUrl} alt="Release cover" className="w-full h-full object-cover" />
                 ) : (
-                  <div className="text-center p-4 space-y-1.5 text-[#5A6B82]">
-                    <ImagePlus className="w-8 h-8 mx-auto text-[#236BCE]" />
-                    <p className="text-xs font-bold text-[#071B3A]">
+                  <div className="text-center p-4 space-y-1.5 text-zinc-400">
+                    <ImagePlus className="w-8 h-8 mx-auto text-[#C8F900]" />
+                    <p className="text-xs font-bold text-white">
                       {coverUploading ? 'Uploading...' : 'Upload Cover Art'}
                     </p>
                     <p className="text-[10px]">Square JPG / PNG</p>
@@ -577,116 +577,116 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
 
               <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 <div className="sm:col-span-2 lg:col-span-2">
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Release Title *</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Release Title *</label>
                   <input
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="e.g. Lusaka Nights"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs font-semibold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Release Type</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Release Type</label>
                   <select
                     value={releaseType}
                     onChange={(e) => setReleaseType(e.target.value as 'Single' | 'EP' | 'Album')}
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs font-bold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   >
-                    <option value="Single">Single</option>
-                    <option value="EP">EP</option>
-                    <option value="Album">Album</option>
+                    <option value="Single" className="bg-[#151520] text-white">Single</option>
+                    <option value="EP" className="bg-[#151520] text-white">EP</option>
+                    <option value="Album" className="bg-[#151520] text-white">Album</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Primary Genre</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Primary Genre</label>
                   <select
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs font-bold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-[#C8F900]"
                   >
                     {GENRES.map((g) => (
-                      <option key={g} value={g}>
+                      <option key={g} value={g} className="bg-[#151520] text-white">
                         {g}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Featured Artists (optional)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Featured Artists (optional)</label>
                   <input
                     type="text"
                     value={featuredArtists}
                     onChange={(e) => setFeaturedArtists(e.target.value)}
                     placeholder="Artist A, Artist B"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Target Release Date</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Target Release Date</label>
                   <input
                     type="date"
                     value={releaseDate}
                     onChange={(e) => setReleaseDate(e.target.value)}
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Language</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Language</label>
                   <input
                     type="text"
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
                     placeholder="English / Bemba / Nyanja"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Record Label</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Record Label</label>
                   <input
                     type="text"
                     value={recordLabel}
                     onChange={(e) => setRecordLabel(e.target.value)}
                     placeholder="Independent"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Copyright / P-Line</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">Copyright / P-Line</label>
                   <input
                     type="text"
                     value={copyrightLine}
                     onChange={(e) => setCopyrightLine(e.target.value)}
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">UPC (optional)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">UPC (optional)</label>
                   <input
                     type="text"
                     value={upc}
                     onChange={(e) => setUpc(e.target.value)}
                     placeholder="Assigned if empty"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">ISRC (optional)</label>
+                  <label className="block text-[11px] font-bold text-zinc-200 mb-1">ISRC (optional)</label>
                   <input
                     type="text"
                     value={isrc}
                     onChange={(e) => setIsrc(e.target.value)}
                     placeholder="Assigned if empty"
-                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
                   />
                 </div>
                 <div className="flex items-end pb-1.5">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#142238] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={explicit}
                       onChange={(e) => setExplicit(e.target.checked)}
-                      className="rounded accent-[#236BCE]"
+                      className="rounded accent-[#C8F900]"
                     />
                     Contains explicit lyrics
                   </label>
@@ -697,7 +697,7 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
 
           {/* Step 3: Streaming Stores */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#C8F900]">
               3. Target Digital Stores ({selectedStores.length} selected)
             </label>
             <div className="flex flex-wrap gap-2">
@@ -708,10 +708,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                     key={store}
                     type="button"
                     onClick={() => toggleStore(store)}
-                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                    className={`px-3.5 py-2 rounded-full text-[11px] font-bold border transition-all ${
                       active
-                        ? 'bg-[#236BCE] border-[#236BCE] text-white shadow-sm'
-                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:border-[#236BCE]/50 hover:text-[#071B3A]'
+                        ? 'bg-[#C8F900] border-[#C8F900] text-[#05050A] font-extrabold shadow-sm'
+                        : 'bg-[#151520] border-white/15 text-zinc-300 hover:border-white/30 hover:text-white'
                     }`}
                   >
                     {store}
@@ -722,12 +722,12 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
           </div>
 
           {/* Actions */}
-          <div className="flex flex-wrap gap-3 pt-2 border-t border-[#EDF3FC]">
+          <div className="flex flex-wrap gap-3 pt-2 border-t border-white/10">
             <button
               type="button"
               disabled={saving || coverUploading}
               onClick={() => void handleSave('submitted')}
-              className="px-6 py-3 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
+              className="px-6 py-3 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
             >
               <Send className="w-4 h-4" />
               {saving ? 'Submitting...' : editingId ? 'Save & Submit Release' : 'Submit Release for Distribution'}
@@ -736,7 +736,7 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
               type="button"
               disabled={saving || coverUploading}
               onClick={() => void handleSave('draft')}
-              className="px-5 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
+              className="px-5 py-3 rounded-full bg-[#151520] hover:bg-[#1E1E2E] border border-white/15 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
             >
               Save Draft
             </button>
@@ -749,33 +749,33 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         <section className="ios-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+              <h3 className="font-display text-base font-extrabold text-white">
                 My Distribution Releases ({releases.length})
               </h3>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs text-zinc-400">
                 Live status synced with your Zedvevo account across every device.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setStudioSection('release_builder')}
-              className="px-3.5 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" /> New Release
             </button>
           </div>
 
           {releases.length === 0 ? (
-            <div className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-8 text-center space-y-3">
-              <Disc3 className="w-8 h-8 text-[#236BCE] mx-auto" />
-              <p className="text-sm font-bold text-[#071B3A]">No releases submitted yet</p>
-              <p className="text-xs text-[#5A6B82] max-w-md mx-auto">
+            <div className="rounded-2xl bg-[#151520] border border-white/10 p-8 text-center space-y-3">
+              <Disc3 className="w-8 h-8 text-[#C8F900] mx-auto" />
+              <p className="text-sm font-bold text-white">No releases submitted yet</p>
+              <p className="text-xs text-zinc-400 max-w-md mx-auto">
                 Create your first Single, EP, or Album inside Zedvevo Distribution Studio to prepare and submit it to streaming stores.
               </p>
               <button
                 type="button"
                 onClick={() => setStudioSection('release_builder')}
-                className="px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold"
+                className="px-4 py-2 rounded-full bg-[#C8F900] text-[#05050A] text-xs font-extrabold"
               >
                 Create First Release
               </button>
@@ -785,23 +785,23 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
               {releases.map((rel) => (
                 <div
                   key={rel.id}
-                  className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="rounded-2xl bg-[#151520] border border-white/10 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
                     {rel.coverArtUrl ? (
                       <img
                         src={rel.coverArtUrl}
                         alt={rel.title}
-                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#DCE6F2]"
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-white/10"
                       />
                     ) : (
-                      <div className="w-14 h-14 rounded-xl bg-[#EDF3FC] flex items-center justify-center shrink-0">
-                        <Disc3 className="w-6 h-6 text-[#236BCE]" />
+                      <div className="w-14 h-14 rounded-xl bg-[#0B0B12] flex items-center justify-center shrink-0">
+                        <Disc3 className="w-6 h-6 text-[#C8F900]" />
                       </div>
                     )}
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-extrabold text-[#071B3A] truncate">{rel.title}</p>
+                        <p className="text-sm font-extrabold text-white truncate">{rel.title}</p>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${statusBadgeClass(
                             rel.status
@@ -810,20 +810,20 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                           {rel.status.replace('_', ' ')}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[#5A6B82]">
+                      <p className="text-[11px] text-zinc-400">
                         {rel.releaseType} · {rel.genre} · Target {rel.releaseDate} · {rel.stores.length} stores
                       </p>
                       {rel.trackTitles.length > 0 && (
-                        <p className="text-[11px] text-[#142238] truncate">
+                        <p className="text-[11px] text-zinc-300 truncate">
                           Tracks: {rel.trackTitles.join(', ')}
                         </p>
                       )}
                       {rel.adminNote && (
-                        <p className="text-[11px] text-[#071B3A] bg-[#EDF3FC] border border-[#B9D2F5] rounded-lg px-2.5 py-1 inline-block mt-1">
+                        <p className="text-[11px] text-[#F0ABFC] bg-[#D946EF]/15 border border-[#D946EF]/35 rounded-lg px-2.5 py-1 inline-block mt-1">
                           Review note: {rel.adminNote}
                         </p>
                       )}
-                      <p className="text-[10px] text-[#8B9BB2] flex items-center gap-1">
+                      <p className="text-[10px] text-zinc-500 flex items-center gap-1">
                         <Clock className="w-3 h-3" /> Updated {fmtDate(rel.updatedAt)}
                       </p>
                     </div>
@@ -833,28 +833,28 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                     <button
                       type="button"
                       onClick={() => startEditingRelease(rel)}
-                      className="px-3 py-1.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-full bg-[#0B0B12] hover:bg-white/10 border border-white/15 text-white text-[11px] font-bold inline-flex items-center gap-1"
                     >
                       <Pencil className="w-3 h-3" /> Edit
                     </button>
                     <button
                       type="button"
                       onClick={() => exportReleaseCsv(rel)}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-[#DCE6F2] hover:bg-[#F5F7FA] text-[#142238] text-[11px] font-bold inline-flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-full bg-[#0B0B12] border border-white/15 hover:bg-white/10 text-zinc-200 text-[11px] font-bold inline-flex items-center gap-1"
                     >
                       <Download className="w-3 h-3" /> CSV
                     </button>
                     <button
                       type="button"
                       onClick={() => exportReleaseJson(rel)}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-[#DCE6F2] hover:bg-[#F5F7FA] text-[#142238] text-[11px] font-bold inline-flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-full bg-[#0B0B12] border border-white/15 hover:bg-white/10 text-zinc-200 text-[11px] font-bold inline-flex items-center gap-1"
                     >
                       <FileJson className="w-3 h-3" /> JSON
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDelete(rel.id, rel.title)}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
                       title="Delete release"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -871,10 +871,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
       {studioSection === 'stores' && (
         <section className="ios-card p-6 space-y-4">
           <div>
-            <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Globe className="w-4 h-4 text-[#236BCE]" /> Supported Streaming Stores &amp; Delivery Summary
+            <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#C8F900]" /> Supported Streaming Stores &amp; Delivery Summary
             </h3>
-            <p className="text-xs text-[#5A6B82] mt-0.5">
+            <p className="text-xs text-zinc-400 mt-0.5">
               Real release counts per store based on your saved packages inside Zedvevo Distribution Studio.
             </p>
           </div>
@@ -884,11 +884,11 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
               return (
                 <div
                   key={store}
-                  className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-4 flex items-center justify-between gap-3"
+                  className="rounded-2xl bg-[#151520] border border-white/10 p-4 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-[#071B3A] truncate">{store}</p>
-                    <p className="text-[11px] text-[#5A6B82] mt-0.5">
+                    <p className="text-sm font-extrabold text-white truncate">{store}</p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
                       {info.total === 0
                         ? 'Ready for release'
                         : `${info.live} live · ${info.pending} in progress`}
@@ -897,10 +897,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                   <span
                     className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${
                       info.live > 0
-                        ? 'bg-emerald-100 text-emerald-800'
+                        ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/35'
                         : info.pending > 0
-                          ? 'bg-sky-100 text-sky-800'
-                          : 'bg-[#EDF3FC] text-[#236BCE]'
+                          ? 'bg-[#D946EF]/15 text-[#F0ABFC] border border-[#D946EF]/35'
+                          : 'bg-[#0B0B12] text-[#C8F900] border border-white/10'
                     }`}
                   >
                     {info.live > 0 ? 'Live' : info.pending > 0 ? 'Queued' : 'Available'}

@@ -41,6 +41,7 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
+import { formatReleasedAgo } from '../../utils/relativeTime';
 import {
   disarmVideoSectionPopunderScripts,
   preloadVideoSectionPopunderScripts,
@@ -336,7 +337,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
   const hydratedYt = currentYoutubeId ? hydratedYouTubeStats[currentYoutubeId] : undefined;
   const currentViews =
     baseVideoViews > 0 ? baseVideoViews : hydratedYt?.views ?? 0;
-  const currentPublishedAt = activeEmbedVideo?.publishedAt || activeVideo?.releaseDate || '';
+  const currentPublishedAt = formatReleasedAgo(
+    activeVideo?.createdAt || activeEmbedVideo?.publishedAt,
+    activeVideo?.releaseDate || activeEmbedVideo?.publishedAt
+  );
   const currentDescription = activeEmbedVideo?.description || activeVideo?.description || '';
   const currentLikesCount =
     (activeVideo?.likes ?? activeEmbedVideo?.likeCount ?? 0) > 0
@@ -836,8 +840,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
   const mp4Progress = activeVideo ? downloadProgress[`${activeVideo.id}_mp4`] || 0 : 0;
   const mp3Progress = activeVideo ? downloadProgress[`${activeVideo.id}_mp3`] || 0 : 0;
 
-  const primaryPlayerColor = adminSettings.playerPrimaryColor || '#071B3A';
-  const accentPlayerColor = adminSettings.playerAccentColor || '#236BCE';
+  const primaryPlayerColor = '#11111A';
+  const accentPlayerColor = '#C8F900';
 
   const tabIcon = (tab: RecommendationTab) => {
     switch (tab) {
@@ -860,13 +864,13 @@ export const VideosView: React.FC<VideosViewProps> = ({
       onClick={handleVideoSectionClick}
       className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-6 pb-36"
     >
-      {/* Dark Navy & Electric-Blue Theater Card */}
+      {/* Obsidian & Magenta/Lime Theater Card */}
       <section
         ref={playerSectionRef}
-        className="rounded-[28px] overflow-hidden border shadow-[0_28px_72px_-18px_rgba(4,17,38,0.85)] text-white p-3 sm:p-5 space-y-4"
+        className="rounded-[28px] overflow-hidden border border-white/15 shadow-[0_28px_72px_-18px_rgba(0,0,0,0.9)] text-white p-3 sm:p-5 space-y-4"
         style={{
-          background: `radial-gradient(120% 100% at 50% 0%, #0E2B5C 0%, ${primaryPlayerColor} 45%, #041126 100%)`,
-          borderColor: `${accentPlayerColor}55`,
+          background:
+            'radial-gradient(120% 100% at 50% 0%, rgba(217,70,239,0.22) 0%, #11111A 48%, #05050A 100%)',
         }}
       >
         {/* Widescreen Video Player */}
@@ -906,15 +910,15 @@ export const VideosView: React.FC<VideosViewProps> = ({
             onNextVideo={handlePlayNextFromQueue}
           />
         ) : loadingYouTubeDiscover ? (
-          <div className="aspect-video rounded-[24px] bg-[#041126] border border-white/10 flex flex-col items-center justify-center gap-2 text-blue-200">
-            <RefreshCw className="w-7 h-7 animate-spin text-[#4B92FF]" />
+          <div className="aspect-video rounded-[24px] bg-[#0B0B12] border border-white/10 flex flex-col items-center justify-center gap-2 text-zinc-300">
+            <RefreshCw className="w-7 h-7 animate-spin text-[#C8F900]" />
             <p className="text-xs font-semibold">Loading Zambian music videos...</p>
           </div>
         ) : (
-          <div className="aspect-video rounded-[24px] bg-[#041126] border border-white/10 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <Film className="w-8 h-8 text-[#4B92FF]" />
+          <div className="aspect-video rounded-[24px] bg-[#0B0B12] border border-white/10 flex flex-col items-center justify-center p-6 text-center space-y-2">
+            <Film className="w-8 h-8 text-[#D946EF]" />
             <p className="text-sm font-bold text-white">No video selected yet</p>
-            <p className="text-xs text-blue-200/75">
+            <p className="text-xs text-zinc-400">
               {youtubeDiscoverError || 'Refresh recommendations or upload a video from Artist Studio.'}
             </p>
           </div>
@@ -941,7 +945,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       onSelectArtist(followTargetUid);
                     }
                   }}
-                  className="shrink-0 rounded-full p-0.5 ring-2 ring-[#236BCE] shadow-[0_0_20px_rgba(35,107,206,0.55)]"
+                  className="shrink-0 rounded-full p-0.5 ring-2 ring-[#C8F900] shadow-[0_0_20px_rgba(200,249,0,0.45)]"
                 >
                   <SmartImage
                     src={currentArtistAvatar}
@@ -957,7 +961,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     {currentTitle}
                   </h2>
 
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-blue-100/80 mt-1 tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400 mt-1 tabular-nums">
                     <button
                       type="button"
                       onClick={() => {
@@ -967,7 +971,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           setActiveTab('artists');
                         }
                       }}
-                      className="font-bold text-white hover:text-[#6BA8FF] inline-flex items-center gap-1 transition-colors"
+                      className="font-bold text-white hover:text-[#C8F900] inline-flex items-center gap-1 transition-colors"
                     >
                       <span>{currentArtistName}</span>
                       {currentVerified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
@@ -990,7 +994,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setDescriptionExpanded((p) => !p)}
-                      className={`text-left text-xs text-blue-100/75 mt-1.5 hover:text-white transition-colors ${
+                      className={`text-left text-xs text-zinc-400 mt-1.5 hover:text-white transition-colors ${
                         descriptionExpanded ? '' : 'line-clamp-1 sm:line-clamp-2'
                       }`}
                     >
@@ -1017,7 +1021,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       })
                     }
                     className={`min-h-[40px] px-3.5 flex items-center gap-1.5 text-xs font-bold transition-colors ${
-                      isCurrentLiked ? 'bg-[#236BCE] text-white' : 'text-white hover:bg-white/10'
+                      isCurrentLiked ? 'zed-btn-icon text-white' : 'text-white hover:bg-white/10'
                     }`}
                   >
                     <ThumbsUp className={`w-4 h-4 ${isCurrentLiked ? 'fill-current' : ''}`} />
@@ -1038,7 +1042,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       })
                     }
                     className={`min-h-[40px] px-3 flex items-center justify-center transition-colors ${
-                      isCurrentDisliked ? 'bg-[#1D4ED8] text-white' : 'text-blue-100/85 hover:bg-white/10'
+                      isCurrentDisliked ? 'bg-[#D946EF] text-white' : 'text-zinc-300 hover:bg-white/10'
                     }`}
                   >
                     <ThumbsDown className={`w-4 h-4 ${isCurrentDisliked ? 'fill-current' : ''}`} />
@@ -1104,18 +1108,14 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           youtubeId: currentYoutubeId,
                         });
                       }}
-                      style={{
-                        background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
-                        boxShadow: `0 0 22px ${accentPlayerColor}80`,
-                      }}
-                      className="min-h-[44px] px-4 rounded-full border border-[#6BA8FF]/60 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-transform active:scale-95"
+                      className="min-h-[44px] px-4 rounded-full zed-btn-gold text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform active:scale-95"
                     >
                       <Download className="w-4 h-4" />
                       <span>Download</span>
                     </button>
 
                     {downloadMenuOpen && (
-                      <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#041126]/96 backdrop-blur-2xl border border-[#236BCE]/55 shadow-[0_24px_48px_rgba(0,0,0,0.75)] p-2.5 z-40 space-y-1.5">
+                      <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#11111A]/96 backdrop-blur-2xl border border-white/15 shadow-[0_24px_48px_rgba(0,0,0,0.85)] p-2.5 z-40 space-y-1.5">
                         {canDownloadCurrent ? (
                           <>
                             <button
@@ -1125,10 +1125,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <Film className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                                <Film className="w-4 h-4 text-[#C8F900] shrink-0" />
                                 <span className="text-xs font-bold text-white truncate">Download MP4 Video</span>
                               </div>
-                              <span className="px-2 py-0.5 rounded-md bg-[#236BCE] text-white text-[10px] font-extrabold shrink-0">
+                              <span className="px-2 py-0.5 rounded-md bg-[#C8F900] text-[#05050A] text-[10px] font-extrabold shrink-0">
                                 HD
                               </span>
                             </button>
@@ -1136,11 +1136,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               <div className="px-3 pb-1">
                                 <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                                   <div
-                                    className="h-full bg-[#4B92FF] transition-all"
+                                    className="h-full bg-[#C8F900] transition-all"
                                     style={{ width: `${mp4Progress}%` }}
                                   />
                                 </div>
-                                <p className="text-[10px] text-blue-200 mt-1 tabular-nums">Downloading MP4... {mp4Progress}%</p>
+                                <p className="text-[10px] text-zinc-300 mt-1 tabular-nums">Downloading MP4... {mp4Progress}%</p>
                               </div>
                             )}
 
@@ -1151,10 +1151,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <Music2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                                <Music2 className="w-4 h-4 text-[#D946EF] shrink-0" />
                                 <span className="text-xs font-bold text-white truncate">Download MP3 Audio</span>
                               </div>
-                              <span className="px-2 py-0.5 rounded-md bg-[#236BCE] text-white text-[10px] font-extrabold shrink-0">
+                              <span className="px-2 py-0.5 rounded-md bg-[#D946EF] text-white text-[10px] font-extrabold shrink-0">
                                 320kbps
                               </span>
                             </button>
@@ -1162,28 +1162,28 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               <div className="px-3 pb-1">
                                 <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                                   <div
-                                    className="h-full bg-[#4B92FF] transition-all"
+                                    className="h-full bg-[#D946EF] transition-all"
                                     style={{ width: `${mp3Progress}%` }}
                                   />
                                 </div>
-                                <p className="text-[10px] text-blue-200 mt-1 tabular-nums">Converting MP3... {mp3Progress}%</p>
+                                <p className="text-[10px] text-zinc-300 mt-1 tabular-nums">Converting MP3... {mp3Progress}%</p>
                               </div>
                             )}
                           </>
                         ) : (
                           <div className="p-2.5 rounded-xl bg-white/[0.06] border border-white/10 space-y-1.5">
-                            <div className="flex items-center gap-2 text-xs font-bold text-blue-100">
-                              <Lock className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                            <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
+                              <Lock className="w-4 h-4 text-[#C8F900] shrink-0" />
                               <span>Streaming available – Download not authorized.</span>
                             </div>
-                            <p className="text-[11px] text-blue-200/75 leading-relaxed">
+                            <p className="text-[11px] text-zinc-400 leading-relaxed">
                               Downloads are available only for Zedvevo creator uploads where the rights holder enabled offline saving.
                             </p>
                           </div>
                         )}
 
                         {downloadErrorMsg && (
-                          <p className="text-[11px] font-semibold text-blue-200 px-2 pt-1">{downloadErrorMsg}</p>
+                          <p className="text-[11px] font-semibold text-zinc-200 px-2 pt-1">{downloadErrorMsg}</p>
                         )}
                       </div>
                     )}
@@ -1205,7 +1205,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   </button>
 
                   {moreMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[#041126]/96 backdrop-blur-2xl border border-[#236BCE]/45 shadow-2xl p-1.5 z-40 text-xs">
+                    <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[#11111A]/96 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-40 text-xs">
                       <button
                         type="button"
                         onClick={() => {
@@ -1220,7 +1220,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                         }}
                         className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
                       >
-                        <Bookmark className={`w-4 h-4 text-[#60A5FA] ${isCurrentSaved ? 'fill-current' : ''}`} />
+                        <Bookmark className={`w-4 h-4 text-[#C8F900] ${isCurrentSaved ? 'fill-current' : ''}`} />
                         <span>{isCurrentSaved ? 'Saved in Library' : 'Save Video'}</span>
                       </button>
 
@@ -1236,7 +1236,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                             }}
                             className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
                           >
-                            <Sparkles className="w-4 h-4 text-[#60A5FA]" />
+                            <Sparkles className="w-4 h-4 text-[#D946EF]" />
                             <span>{savingId === activeEmbedVideo.youtubeId ? 'Adding...' : 'Add to Zedvevo Catalog'}</span>
                           </button>
                         )}
@@ -1250,7 +1250,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           }}
                           className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
                         >
-                          <Users className="w-4 h-4 text-blue-200" />
+                          <Users className="w-4 h-4 text-zinc-300" />
                           <span>View Artist Profile</span>
                         </button>
                       )}
@@ -1261,7 +1261,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           setMoreMenuOpen(false);
                           setReportModalOpen(true);
                         }}
-                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-blue-200 hover:text-white font-semibold flex items-center gap-2.5"
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-zinc-300 hover:text-white font-semibold flex items-center gap-2.5"
                       >
                         <Flag className="w-4 h-4" />
                         <span>Report Video</span>
@@ -1280,18 +1280,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void toggleFollowArtist(followTargetUid)}
-                      style={
-                        !isFollowingCreator
-                          ? {
-                              background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
-                              boxShadow: `0 0 18px ${accentPlayerColor}70`,
-                            }
-                          : undefined
-                      }
                       className={`min-h-[38px] px-5 rounded-full text-xs font-extrabold transition-all ${
                         isFollowingCreator
                           ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
-                          : 'text-white border border-[#6BA8FF]/50'
+                          : 'zed-btn-icon text-white'
                       }`}
                     >
                       {isFollowingCreator ? 'Subscribed' : 'Subscribe'}
@@ -1301,10 +1293,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('artists')}
-                    style={{
-                      background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
-                    }}
-                    className="min-h-[38px] px-5 rounded-full text-xs font-extrabold text-white border border-[#6BA8FF]/50"
+                    className="min-h-[38px] px-5 rounded-full text-xs font-extrabold zed-btn-icon text-white"
                   >
                     Explore Artists
                   </button>
@@ -1316,29 +1305,29 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   onClick={() => void toggleVideoChannelNotification(currentChannelKey)}
                   className={`min-h-[38px] min-w-[38px] rounded-full border flex items-center justify-center transition-colors ${
                     isChannelNotified
-                      ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                      : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-blue-100'
+                      ? 'zed-btn-gold'
+                      : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-zinc-200'
                   }`}
                 >
                   {isChannelNotified ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                 </button>
 
                 {currentViews > 0 && (
-                  <span className="min-h-[38px] px-3.5 rounded-full bg-white/[0.08] border border-white/15 text-xs font-bold text-blue-100 inline-flex items-center gap-1.5 tabular-nums">
+                  <span className="min-h-[38px] px-3.5 rounded-full bg-white/[0.08] border border-white/15 text-xs font-bold text-zinc-200 inline-flex items-center gap-1.5 tabular-nums">
                     <span>{formatViewsMetric(currentViews)}</span>
                   </span>
                 )}
 
                 {matchedCreatorProfile && (
-                  <span className="text-xs font-semibold text-blue-200/85 tabular-nums">
+                  <span className="text-xs font-semibold text-zinc-400 tabular-nums">
                     {formatFollowersMetric(matchedCreatorProfile.followersCount)}
                   </span>
                 )}
               </div>
 
-              {/* Electric-Blue Like / Dislike Glow Indicator */}
+              {/* Lime / Magenta Like Glow Indicator */}
               <div className="flex items-center gap-3 min-w-[160px] sm:min-w-[200px]">
-                <span className="text-xs font-bold text-[#60A5FA] inline-flex items-center gap-1 tabular-nums">
+                <span className="text-xs font-bold text-[#C8F900] inline-flex items-center gap-1 tabular-nums">
                   <ThumbsUp className="w-3.5 h-3.5 fill-current" />
                   {formatCompactMetric(effectiveLikes)}
                 </span>
@@ -1347,12 +1336,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     className="h-full rounded-full transition-all duration-300"
                     style={{
                       width: `${likeRatioPct}%`,
-                      background: `linear-gradient(90deg, ${accentPlayerColor}, #60A5FA)`,
-                      boxShadow: `0 0 10px ${accentPlayerColor}`,
+                      background: 'linear-gradient(90deg, #D946EF, #C8F900)',
                     }}
                   />
                 </div>
-                <span className="text-xs font-semibold text-blue-200/70 inline-flex items-center gap-1 tabular-nums">
+                <span className="text-xs font-semibold text-zinc-400 inline-flex items-center gap-1 tabular-nums">
                   <ThumbsDown className="w-3.5 h-3.5" />
                   {formatCompactMetric(effectiveDislikes)}
                 </span>
@@ -1372,10 +1360,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     key={tab}
                     type="button"
                     onClick={() => setRecommendationTab(tab)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all border-b-2 ${
+                    className={`px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all ${
                       active
-                        ? 'bg-[#236BCE]/25 text-white border-[#4B92FF]'
-                        : 'text-blue-200/75 hover:text-white hover:bg-white/[0.06] border-transparent'
+                        ? 'zed-btn-icon text-white'
+                        : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     {tabIcon(tab)}
@@ -1399,7 +1387,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 disabled={loadingYouTubeDiscover}
                 className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5 transition-colors"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#60A5FA] ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} />
                 <span>Refresh Videos</span>
               </button>
 
@@ -1417,7 +1405,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
           </div>
 
           {carouselItems.length === 0 ? (
-            <p className="text-xs text-blue-200/75 py-4 text-center">
+            <p className="text-xs text-zinc-400 py-4 text-center">
               Tap Refresh Videos above to discover randomized Zambian music videos.
             </p>
           ) : (
@@ -1430,9 +1418,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   key={item.key}
                   type="button"
                   onClick={() => handlePlayCarouselItem(item)}
-                  className="w-[205px] sm:w-[230px] shrink-0 snap-start text-left group rounded-2xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 hover:border-[#4B92FF]/60 overflow-hidden transition-all"
+                  className="w-[205px] sm:w-[230px] shrink-0 snap-start text-left group rounded-2xl bg-[#151520] hover:bg-[#1E1E2E] border border-white/10 hover:border-[#C8F900]/50 overflow-hidden transition-all"
                 >
-                  <div className="relative aspect-video bg-[#020A17] overflow-hidden">
+                  <div className="relative aspect-video bg-[#05050A] overflow-hidden">
                     <SmartImage
                       src={item.thumbnailUrl}
                       mobileSrc={item.mobileThumbnailUrl}
@@ -1443,7 +1431,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20 flex items-center justify-center">
-                      <span className="w-9 h-9 rounded-full bg-[#236BCE]/90 text-white flex items-center justify-center shadow-lg opacity-90 group-hover:scale-110 transition-transform">
+                      <span className="w-9 h-9 rounded-full bg-white/90 text-[#05050A] flex items-center justify-center shadow-lg opacity-95 group-hover:scale-110 transition-transform">
                         <Play className="w-4 h-4 fill-current ml-0.5" />
                       </span>
                     </div>
@@ -1461,7 +1449,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   </div>
                   <div className="p-2.5 space-y-0.5">
                     <p className="text-xs font-bold text-white line-clamp-1">{item.title}</p>
-                    <p className="text-[11px] text-blue-200/75 truncate">{item.artistName}</p>
+                    <p className="text-[11px] text-zinc-400 truncate">{item.artistName}</p>
                   </div>
                 </button>
               ))}
@@ -1474,8 +1462,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
       <div className="ios-card p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <VideoIcon className="w-5 h-5 text-[#236BCE]" />
-            <h2 className="font-display text-lg font-extrabold text-[#071B3A]">
+            <VideoIcon className="w-5 h-5 text-[#C8F900]" />
+            <h2 className="font-display text-lg font-extrabold text-white">
               Explore Videos &amp; Official Releases
             </h2>
           </div>
@@ -1483,9 +1471,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
           <button
             type="button"
             onClick={() => (firebaseUser ? setActiveTab('upload') : openAuthModal('register'))}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-2xl text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
+            className="zed-btn-icon font-extrabold px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
           >
-            <Upload className="w-3.5 h-3.5" />{' '}
+            <Upload className="w-3.5 h-3.5 text-[#FDE047]" />{' '}
             {isAdmin || getEffectiveUploadFee(adminSettings, 'video') <= 0
               ? 'Upload Video (Free)'
               : `Upload Video (K${getEffectiveUploadFee(adminSettings, 'video')})`}
@@ -1493,20 +1481,20 @@ export const VideosView: React.FC<VideosViewProps> = ({
         </div>
 
         <form onSubmit={handleSearchVideos} className="flex items-center gap-2">
-          <div className="flex items-center gap-2.5 flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl px-3.5 py-2.5 focus-within:border-[#236BCE]">
-            <Search className="w-4 h-4 text-[#5A6B82] shrink-0" />
+          <div className="flex items-center gap-2.5 flex-1 bg-[#151520] border border-white/15 rounded-full px-4 py-2.5 focus-within:border-[#A855F7]">
+            <Search className="w-4 h-4 text-zinc-400 shrink-0" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search Zambian Music videos, artists, or live sessions..."
-              className="w-full bg-transparent text-xs md:text-sm focus:outline-none text-[#142238]"
+              className="w-full bg-transparent text-xs md:text-sm focus:outline-none text-white placeholder:text-zinc-500"
             />
           </div>
           <button
             type="submit"
             disabled={loadingYouTubeDiscover}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs shrink-0"
+            className="zed-btn-icon font-extrabold px-5 py-2.5 rounded-full text-xs shrink-0"
           >
             {loadingYouTubeDiscover ? 'Searching...' : 'Search'}
           </button>
@@ -1521,10 +1509,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 setSearchInput(topic.query);
                 void searchYouTubeDiscover(topic.query, true, { random: true });
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
                 youtubeDiscoverQuery.toLowerCase() === topic.query.toLowerCase()
-                  ? 'bg-[#236BCE] text-white'
-                  : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                  ? 'zed-btn-icon text-white'
+                  : 'bg-[#151520] text-zinc-300 border border-white/10 hover:text-white'
               }`}
             >
               {topic.label}
@@ -1537,24 +1525,24 @@ export const VideosView: React.FC<VideosViewProps> = ({
       {currentVidBookmarkId && (
         <div className="ios-card p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#236BCE]" /> Video Comments ({videoComments.length})
+            <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#C8F900]" /> Video Comments ({videoComments.length})
             </h3>
           </div>
 
           {replyingTo && (
-            <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+            <div className="flex items-center justify-between bg-[#D946EF]/15 border border-[#D946EF]/35 text-[#F0ABFC] text-xs px-3 py-1.5 rounded-xl">
               <span>
                 Replying to <strong>@{replyingTo.userName}</strong>
               </span>
-              <button type="button" onClick={() => setReplyingTo(null)} className="text-[#236BCE] font-bold">
+              <button type="button" onClick={() => setReplyingTo(null)} className="text-[#C8F900] font-bold">
                 Cancel
               </button>
             </div>
           )}
 
           {adminSettings.allowComments === false && !isAdmin ? (
-            <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+            <p className="text-xs font-semibold text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
               Video comments are temporarily paused.
             </p>
           ) : (
@@ -1564,11 +1552,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
                 placeholder={replyingTo ? `Reply to @${replyingTo.userName}...` : 'Add a comment on this video...'}
-                className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[42px]"
+                className="flex-1 bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900] min-h-[42px]"
               />
               <button
                 type="submit"
-                className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2 rounded-xl min-h-[42px]"
+                className="zed-btn-icon font-extrabold text-xs px-4 py-2 rounded-xl min-h-[42px]"
               >
                 {replyingTo ? 'Send Reply' : 'Post Comment'}
               </button>
@@ -1576,40 +1564,40 @@ export const VideosView: React.FC<VideosViewProps> = ({
           )}
 
           {loadingComments ? (
-            <p className="text-xs text-[#5A6B82]">Loading comments...</p>
+            <p className="text-xs text-zinc-400">Loading comments...</p>
           ) : videoComments.length === 0 ? (
-            <p className="text-xs text-[#5A6B82]">No comments yet. Be the first to share your reaction.</p>
+            <p className="text-xs text-zinc-400">No comments yet. Be the first to share your reaction.</p>
           ) : (
             <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
               {topComments.map((c) => {
                 const replies = repliesByParent.get(c.id) || [];
                 return (
                   <div key={c.id} className="space-y-1.5">
-                    <div className="bg-[#F5F7FA] rounded-xl px-3.5 py-2.5">
+                    <div className="bg-[#151520] border border-white/10 rounded-xl px-3.5 py-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#071B3A]">{c.userName}</span>
+                        <span className="text-xs font-bold text-white">{c.userName}</span>
                         <button
                           type="button"
                           onClick={() =>
                             setReplyingTo({ commentId: c.id, userName: c.userName, userId: c.userId })
                           }
-                          className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                          className="text-[11px] font-bold text-[#C8F900] hover:underline"
                         >
                           Reply
                         </button>
                       </div>
-                      <p className="text-xs text-[#142238] mt-1">{c.content}</p>
+                      <p className="text-xs text-zinc-300 mt-1">{c.content}</p>
                     </div>
                     {replies.length > 0 && (
-                      <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                      <div className="pl-5 space-y-1.5 border-l-2 border-white/15 ml-2">
                         {replies.map((r) => (
-                          <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                          <div key={r.id} className="bg-[#151520] border border-white/10 rounded-xl px-3 py-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
-                                <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                              <span className="text-xs font-bold text-white flex items-center gap-1">
+                                <CornerDownRight className="w-3 h-3 text-[#C8F900]" />
                                 {r.userName}
                                 {r.replyToUserName && (
-                                  <span className="text-[11px] font-normal text-[#5A6B82]">
+                                  <span className="text-[11px] font-normal text-zinc-400">
                                     to @{r.replyToUserName}
                                   </span>
                                 )}
@@ -1619,12 +1607,12 @@ export const VideosView: React.FC<VideosViewProps> = ({
                                 onClick={() =>
                                   setReplyingTo({ commentId: c.id, userName: r.userName, userId: r.userId })
                                 }
-                                className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                className="text-[11px] font-bold text-[#C8F900] hover:underline"
                               >
                                 Reply
                               </button>
                             </div>
-                            <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                            <p className="text-xs text-zinc-300 mt-0.5">{r.content}</p>
                           </div>
                         ))}
                       </div>
@@ -1638,7 +1626,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
       )}
 
       {actionMsg && (
-        <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 px-4 py-2.5 rounded-2xl">
+        <p className="text-xs font-semibold text-[#C8F900] bg-[#C8F900]/10 border border-[#C8F900]/30 px-4 py-2.5 rounded-2xl">
           {actionMsg}
         </p>
       )}
@@ -1671,10 +1659,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
               setVideoFeedTab(tab.id);
               setVisibleCount(48);
             }}
-            className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
+            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
               videoFeedTab === tab.id
-                ? 'bg-[#071B3A] text-white'
-                : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+                ? 'zed-btn-icon text-white'
+                : 'bg-[#151520] text-zinc-300 hover:text-white border border-white/10'
             }`}
           >
             {tab.label}
@@ -1684,11 +1672,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
       {videoFeedTab === 'history' && (
         <section className="space-y-3">
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Clock className="w-5 h-5 text-[#236BCE]" /> Watch History
+          <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+            <Clock className="w-5 h-5 text-[#C8F900]" /> Watch History
           </h3>
           {watchHistory.length === 0 ? (
-            <div className="ios-card p-6 text-xs text-[#5A6B82]">
+            <div className="ios-card p-6 text-xs text-zinc-400">
               Videos you watch inside Zedvevo appear here.
             </div>
           ) : (
@@ -1719,7 +1707,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     }}
                     className="text-left block w-full"
                   >
-                    <div className="relative aspect-video bg-[#071B3A]">
+                    <div className="relative aspect-video bg-[#0B0B12]">
                       <SmartImage
                         src={item.thumbnailUrl}
                         alt={item.title}
@@ -1730,8 +1718,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       <ZedvevoWatermark position="top-left" size="xs" />
                     </div>
                     <div className="p-3.5 pb-2">
-                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{item.title}</h4>
-                      <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{item.artistName}</p>
+                      <h4 className="font-bold text-sm text-white line-clamp-1">{item.title}</h4>
+                      <p className="text-xs text-zinc-400 mt-0.5 truncate">{item.artistName}</p>
                     </div>
                   </button>
                   {(() => {
@@ -1765,7 +1753,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               youtubeId: item.youtubeId,
                             });
                           }}
-                          className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                          className="text-[11px] font-bold text-[#C8F900] hover:underline inline-flex items-center gap-1"
                         >
                           <Download className="w-3 h-3" /> Download
                         </button>
@@ -1781,11 +1769,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
       {(videoFeedTab === 'liked' || videoFeedTab === 'saved') && (
         <section className="space-y-3">
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+          <h3 className="font-display text-lg font-extrabold text-white">
             {videoFeedTab === 'liked' ? 'Liked Videos' : 'Saved Videos'}
           </h3>
           {(videoFeedTab === 'liked' ? likedVideoBookmarks : savedVideoBookmarks).length === 0 ? (
-            <div className="ios-card p-6 text-xs text-[#5A6B82]">
+            <div className="ios-card p-6 text-xs text-zinc-400">
               No {videoFeedTab} videos yet. Tap Like or Save on the video player above.
             </div>
           ) : (
@@ -1816,7 +1804,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     }}
                     className="text-left block w-full"
                   >
-                    <div className="relative aspect-video bg-[#071B3A]">
+                    <div className="relative aspect-video bg-[#0B0B12]">
                       <SmartImage
                         src={bm.thumbnailUrl}
                         alt={bm.title || 'Video'}
@@ -1827,8 +1815,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       <ZedvevoWatermark position="top-left" size="xs" />
                     </div>
                     <div className="p-3.5 pb-2">
-                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{bm.title}</h4>
-                      <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{bm.artistName}</p>
+                      <h4 className="font-bold text-sm text-white line-clamp-1">{bm.title}</h4>
+                      <p className="text-xs text-zinc-400 mt-0.5 truncate">{bm.artistName}</p>
                     </div>
                   </button>
                   {(() => {
@@ -1862,7 +1850,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               youtubeId: bm.youtubeId,
                             });
                           }}
-                          className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                          className="text-[11px] font-bold text-[#C8F900] hover:underline inline-flex items-center gap-1"
                         >
                           <Download className="w-3 h-3" /> Download
                         </button>
@@ -1883,10 +1871,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
               key={ch}
               type="button"
               onClick={() => setSelectedChannelFilter(ch)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap ${
                 selectedChannelFilter === ch
-                  ? 'bg-[#236BCE] text-white'
-                  : 'bg-white text-[#5A6B82] border border-[#DCE6F2]'
+                  ? 'zed-btn-icon text-white'
+                  : 'bg-[#151520] text-zinc-300 border border-white/10'
               }`}
             >
               {ch}
@@ -1898,15 +1886,15 @@ export const VideosView: React.FC<VideosViewProps> = ({
       {/* Published Zedvevo Video Catalog */}
       {!['history', 'liked', 'saved'].includes(videoFeedTab) && catalogVideos.length > 0 && (
         <section className="space-y-3">
-          <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#236BCE]" /> Published on Zedvevo ({catalogVideos.length})
+          <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-[#D946EF]" /> Published on Zedvevo ({catalogVideos.length})
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {catalogVideos.map((video, idx) => (
               <div
                 key={video.id}
                 className={`ios-card overflow-hidden card-3d group flex flex-col justify-between ${
-                  activeVideo?.id === video.id ? 'ring-2 ring-[#236BCE]/35' : ''
+                  activeVideo?.id === video.id ? 'ring-2 ring-[#C8F900]/60' : ''
                 }`}
               >
                 <button
@@ -1919,7 +1907,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   }}
                   className="text-left block w-full"
                 >
-                  <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                  <div className="relative aspect-video bg-[#0B0B12] overflow-hidden">
                     <SmartImage
                       src={video.thumbnailUrl}
                       mobileSrc={video.mobileThumbnailUrl}
@@ -1931,25 +1919,28 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <ZedvevoWatermark position="top-left" size="xs" />
-                    <div className="absolute inset-0 bg-[#071B3A]/25 flex items-center justify-center group-hover:bg-[#071B3A]/45 transition-colors">
-                      <span className="w-11 h-11 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                    <div className="absolute inset-0 bg-black/25 flex items-center justify-center group-hover:bg-black/45 transition-colors">
+                      <span className="w-11 h-11 rounded-full bg-white text-[#05050A] flex items-center justify-center shadow-lg">
                         <Play className="w-5 h-5 fill-current ml-0.5" />
                       </span>
                     </div>
                     {video.duration && (
-                      <span className="absolute bottom-2 right-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
+                      <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
                         {video.duration}
                       </span>
                     )}
                   </div>
                   <div className="p-4 pb-2">
-                    <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{video.title}</h4>
-                    <p className="text-xs text-[#5A6B82] mt-1 tabular-nums">
-                      {video.channelName || video.artistName} · {formatViewsMetric(video.views)} · {video.category}
+                    <h4 className="font-bold text-sm text-white line-clamp-1">{video.title}</h4>
+                    <p className="text-xs text-zinc-400 mt-1 tabular-nums">
+                      {video.channelName || video.artistName} · {formatViewsMetric(video.views)}
+                      {formatReleasedAgo(video.createdAt, video.releaseDate)
+                        ? ` · ${formatReleasedAgo(video.createdAt, video.releaseDate)}`
+                        : ` · ${video.category}`}
                     </p>
                   </div>
                 </button>
-                <div className="px-4 pb-3 flex items-center justify-between gap-2 text-[11px] font-bold text-[#5A6B82]">
+                <div className="px-4 pb-3 flex items-center justify-between gap-2 text-[11px] font-bold text-zinc-400">
                   <span>{formatLikesMetric(video.likes)}</span>
                   <div className="flex items-center gap-3">
                     {(() => {
@@ -1982,9 +1973,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               youtubeId: video.youtubeId,
                             });
                           }}
-                          className="text-[#071B3A] hover:text-[#236BCE] inline-flex items-center gap-1"
+                          className="text-white hover:text-[#C8F900] inline-flex items-center gap-1"
                         >
-                          <Download className="w-3 h-3 text-[#236BCE]" /> Download
+                          <Download className="w-3 h-3 text-[#C8F900]" /> Download
                         </button>
                       );
                     })()}
@@ -2003,7 +1994,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           description: video.description,
                         })
                       }
-                      className="text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                      className="text-[#C8F900] hover:underline inline-flex items-center gap-1"
                     >
                       <Share2 className="w-3 h-3" /> Share
                     </button>
@@ -2020,10 +2011,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Tv className="w-5 h-5 text-[#236BCE]" /> Official @ZedvevoVideos &amp; Discovery
+              <h3 className="font-display text-lg font-extrabold text-white flex items-center gap-2">
+                <Tv className="w-5 h-5 text-[#C8F900]" /> Official @ZedvevoVideos &amp; Discovery
               </h3>
-              <p className="text-xs text-[#5A6B82] tabular-nums">
+              <p className="text-xs text-zinc-400 tabular-nums">
                 Showing {visibleExternalFeed.length} of {filteredExternalFeed.length}{youtubeDiscoverHasMore ? '+' : ''} YouTube videos · Query “{youtubeDiscoverQuery}”.
               </p>
             </div>
@@ -2031,9 +2022,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
               type="button"
               onClick={() => void searchYouTubeDiscover(youtubeDiscoverQuery, true, { random: true })}
               disabled={loadingYouTubeDiscover}
-              className="text-xs font-bold text-[#071B3A] bg-white border border-[#DCE6F2] px-3.5 py-2 rounded-2xl inline-flex items-center gap-1.5"
+              className="text-xs font-bold text-white bg-[#151520] hover:bg-white/10 border border-white/15 px-3.5 py-2 rounded-full inline-flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} /> Refresh Videos
+              <RefreshCw className={`w-3.5 h-3.5 text-[#C8F900] ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} /> Refresh Videos
             </button>
           </div>
 
@@ -2051,11 +2042,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
             </div>
           ) : youtubeDiscoverError && combinedExternalFeed.length === 0 ? (
             <div className="ios-card p-6 text-center space-y-2">
-              <p className="text-xs font-semibold text-[#071B3A]">{youtubeDiscoverError}</p>
+              <p className="text-xs font-semibold text-white">{youtubeDiscoverError}</p>
             </div>
           ) : filteredExternalFeed.length === 0 ? (
             <div className="ios-card p-6 text-center space-y-1">
-              <p className="text-xs font-semibold text-[#071B3A]">
+              <p className="text-xs font-semibold text-zinc-300">
                 {videoFeedTab === 'following'
                   ? 'Follow creators to see their channel uploads here.'
                   : 'No YouTube videos match this filter.'}
@@ -2071,11 +2062,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <div
                       key={vid.youtubeId}
                       className={`ios-card overflow-hidden flex flex-col justify-between card-3d ${
-                        isSelected ? 'ring-2 ring-[#236BCE]/35' : ''
+                        isSelected ? 'ring-2 ring-[#C8F900]/60' : ''
                       }`}
                     >
                       <button type="button" onClick={() => handleSelectEmbedVideo(vid)} className="text-left group block w-full">
-                        <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                        <div className="relative aspect-video bg-[#0B0B12] overflow-hidden">
                           <SmartImage
                             src={vid.thumbnailUrl}
                             alt={vid.title}
@@ -2084,38 +2075,38 @@ export const VideosView: React.FC<VideosViewProps> = ({
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           <ZedvevoWatermark position="top-left" size="xs" />
-                          <div className="absolute inset-0 bg-[#071B3A]/25 flex items-center justify-center group-hover:bg-[#071B3A]/45 transition-colors">
-                            <span className="w-11 h-11 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                          <div className="absolute inset-0 bg-black/25 flex items-center justify-center group-hover:bg-black/45 transition-colors">
+                            <span className="w-11 h-11 rounded-full bg-white text-[#05050A] flex items-center justify-center shadow-lg">
                               <Play className="w-5 h-5 fill-current ml-0.5" />
                             </span>
                           </div>
                           {vid.duration && (
-                            <span className="absolute bottom-2 right-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
+                            <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
                               {vid.duration}
                             </span>
                           )}
                         </div>
                         <div className="p-4">
-                          <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
-                          <p className="text-xs text-[#5A6B82] mt-1 tabular-nums line-clamp-1">
+                          <h4 className="font-bold text-sm text-white line-clamp-1">{vid.title}</h4>
+                          <p className="text-xs text-zinc-400 mt-1 tabular-nums line-clamp-1">
                             {vid.channelTitle || 'Zedvevo Videos'}
                             {vid.viewCount > 0 ? ` · ${formatViewsMetric(vid.viewCount)}` : ''}
-                            {vid.publishedAt ? ` · ${vid.publishedAt}` : ''}
+                            {formatReleasedAgo(vid.publishedAt) ? ` · ${formatReleasedAgo(vid.publishedAt)}` : ''}
                           </p>
                         </div>
                       </button>
 
                       <div className="px-4 pb-3.5 flex items-center justify-between gap-2">
                         {alreadyOnZedvevo ? (
-                          <span className="text-[11px] font-bold text-[#102D52] inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE]" /> In Zedvevo Catalog
+                          <span className="text-[11px] font-bold text-zinc-300 inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#C8F900]" /> In Zedvevo Catalog
                           </span>
                         ) : (
                           <button
                             type="button"
                             disabled={savingId === vid.youtubeId}
                             onClick={() => void handlePublishToCatalog(vid)}
-                            className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                            className="text-[11px] font-bold text-[#C8F900] hover:underline"
                           >
                             {savingId === vid.youtubeId ? 'Saving...' : '+ Add to Catalog'}
                           </button>
@@ -2134,14 +2125,14 @@ export const VideosView: React.FC<VideosViewProps> = ({
                                 description: vid.description,
                               })
                             }
-                            className="text-[11px] font-bold text-[#5A6B82] hover:text-[#236BCE] inline-flex items-center gap-1"
+                            className="text-[11px] font-bold text-zinc-400 hover:text-[#C8F900] inline-flex items-center gap-1"
                           >
                             <Share2 className="w-3 h-3" /> Share
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSelectEmbedVideo(vid)}
-                            className="text-[11px] font-bold text-[#071B3A] hover:text-[#236BCE]"
+                            className="text-[11px] font-bold text-white hover:text-[#C8F900]"
                           >
                             Watch Now
                           </button>
@@ -2170,7 +2161,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                         }
                       }
                     }}
-                    className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md tabular-nums"
+                    className="bg-[#C8F900] hover:bg-[#D4FF26] disabled:opacity-60 text-[#05050A] font-extrabold px-6 py-3 rounded-full text-xs inline-flex items-center gap-2 shadow-md tabular-nums"
                   >
                     {loadingMoreYouTubeDiscover ? (
                       <RefreshCw className="w-4 h-4 animate-spin" />
@@ -2187,7 +2178,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setVisibleCount(filteredExternalFeed.length)}
-                      className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-5 py-3 rounded-2xl text-xs tabular-nums"
+                      className="bg-[#151520] hover:bg-white/10 text-white border border-white/15 font-bold px-5 py-3 rounded-full text-xs tabular-nums"
                     >
                       Show All Loaded ({filteredExternalFeed.length})
                     </button>
@@ -2202,23 +2193,23 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
       {/* Share Video Slug Modal */}
       {shareModalVideo && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-white rounded-[28px] max-w-md w-full p-6 space-y-4 shadow-2xl text-[#071B3A]">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl text-white">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold flex items-center gap-2">
-                <Share2 className="w-5 h-5 text-[#236BCE]" /> Share Zedvevo Video
+                <Share2 className="w-5 h-5 text-[#C8F900]" /> Share Zedvevo Video
               </h3>
               <button
                 type="button"
                 onClick={() => setShareModalVideo(null)}
-                className="w-8 h-8 rounded-full bg-[#EDF3FC] text-[#071B3A] flex items-center justify-center hover:bg-[#DCE6F2]"
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex items-center gap-3.5 bg-[#F5F7FA] p-3 rounded-2xl border border-[#DCE6F2]">
-              <div className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 ring-1 ring-[#DCE6F2]">
+            <div className="flex items-center gap-3.5 bg-[#151520] p-3 rounded-2xl border border-white/10">
+              <div className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/15">
                 <SmartImage
                   src={shareModalVideo.thumbnailUrl}
                   alt={shareModalVideo.title}
@@ -2229,22 +2220,22 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 <ZedvevoWatermark position="top-left" size="xs" />
               </div>
               <div className="min-w-0 flex-1">
-                <h4 className="text-xs font-bold truncate">{shareModalVideo.title}</h4>
-                <p className="text-[11px] text-[#5A6B82] truncate">{shareModalVideo.artist}</p>
-                <span className="text-[10px] font-semibold text-[#236BCE] mt-0.5 block">
+                <h4 className="text-xs font-bold text-white truncate">{shareModalVideo.title}</h4>
+                <p className="text-[11px] text-zinc-400 truncate">{shareModalVideo.artist}</p>
+                <span className="text-[10px] font-semibold text-[#C8F900] mt-0.5 block">
                   OpenGraph Preview Ready
                 </span>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-[#5A6B82]">Public Zedvevo Share Link</label>
-              <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-2">
+              <label className="text-[11px] font-bold text-zinc-400">Public Zedvevo Share Link</label>
+              <div className="flex items-center gap-2 bg-[#151520] border border-white/15 rounded-2xl p-2">
                 <input
                   type="text"
                   readOnly
                   value={shareModalVideo.shareUrl}
-                  className="w-full bg-transparent text-xs text-[#071B3A] font-mono focus:outline-none px-2"
+                  className="w-full bg-transparent text-xs text-white font-mono focus:outline-none px-2"
                 />
                 <button
                   type="button"
@@ -2275,7 +2266,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       }
                     }
                   }}
-                  className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 flex items-center gap-1.5"
+                  className="zed-btn-gold font-extrabold px-3.5 py-2 rounded-xl text-xs shrink-0 flex items-center gap-1.5"
                 >
                   {shareCopied ? <Check className="w-3.5 h-3.5" /> : null}
                   {shareCopied ? 'Copied!' : 'Copy / Share'}
@@ -2312,50 +2303,50 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
       {/* Report Video Modal */}
       {reportModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleReportSubmit} className="ios-sheet max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
-                <Flag className="w-4 h-4 text-amber-600" /> Report Video
+              <h3 className="font-bold text-base text-white flex items-center gap-2">
+                <Flag className="w-4 h-4 text-amber-400" /> Report Video
               </h3>
               <button
                 type="button"
                 onClick={() => setReportModalOpen(false)}
-                className="text-xs font-bold text-[#5A6B82]"
+                className="text-xs font-bold text-zinc-400 hover:text-white"
               >
                 Cancel
               </button>
             </div>
-            <p className="text-xs text-[#5A6B82] truncate">
+            <p className="text-xs text-zinc-400 truncate">
               {currentTitle}
             </p>
             <div>
-              <label className="text-xs font-bold text-[#071B3A] block mb-1">Reason</label>
+              <label className="text-xs font-bold text-white block mb-1">Reason</label>
               <select
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="Copyright infringement">Copyright infringement</option>
-                <option value="Inappropriate or harmful content">Inappropriate or harmful content</option>
-                <option value="Spam or misleading metadata">Spam or misleading metadata</option>
-                <option value="Audio/video broken">Audio/video broken</option>
+                <option value="Copyright infringement" className="bg-[#151520] text-white">Copyright infringement</option>
+                <option value="Inappropriate or harmful content" className="bg-[#151520] text-white">Inappropriate or harmful content</option>
+                <option value="Spam or misleading metadata" className="bg-[#151520] text-white">Spam or misleading metadata</option>
+                <option value="Audio/video broken" className="bg-[#151520] text-white">Audio/video broken</option>
               </select>
             </div>
             <div>
-              <label className="text-xs font-bold text-[#071B3A] block mb-1">Details (optional)</label>
+              <label className="text-xs font-bold text-white block mb-1">Details (optional)</label>
               <textarea
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
                 rows={3}
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                className="w-full bg-[#151520] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
                 placeholder="Provide more details..."
               />
             </div>
             <button
               type="submit"
               disabled={reportSubmitting}
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+              className="w-full zed-btn-gold font-extrabold py-2.5 rounded-xl text-xs"
             >
               {reportSubmitting ? 'Submitting...' : 'Submit Report'}
             </button>

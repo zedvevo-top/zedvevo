@@ -11,8 +11,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
   const { adminSettings } = useZedvevo();
   const labels = adminSettings.navLabels || {};
 
-  // Equal-width 6-item grid fits cleanly across 320px–tablet screens with zero scroll or overlap.
-  // Feed, Podcasts, and Artists stay one tap away in the Header navigation and Home view.
+  // Equal-width 6-item dock inside the floating obsidian pill matching the reference navigation bar.
   const navItems = [
     { id: 'home', label: labels.home || 'Home', icon: Home },
     { id: 'music', label: labels.music || 'Music', icon: Music },
@@ -25,9 +24,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
   return (
     <nav
       aria-label="Primary mobile navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/95 backdrop-blur-2xl border-t border-[#E2E9F3] shadow-[0_-10px_28px_-14px_rgba(7,27,58,0.16)] pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+      className="fixed bottom-0 left-0 right-0 z-40 lg:hidden px-3 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pointer-events-none"
     >
-      <div className="max-w-xl mx-auto grid grid-cols-6 items-stretch px-1 sm:px-2 pt-1 gap-0.5 sm:gap-1 overflow-hidden">
+      <div className="max-w-md mx-auto pointer-events-auto rounded-full bg-[#11111A]/95 backdrop-blur-2xl border border-white/12 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.9)] grid grid-cols-6 items-center px-1.5 py-1.5 gap-0.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id || (item.id === 'upload' && activeTab === 'artist_dashboard');
@@ -38,20 +37,21 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
               type="button"
               onClick={() => setActiveTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`min-w-0 min-h-[52px] w-full flex flex-col items-center justify-center rounded-2xl px-0.5 py-1.5 transition-colors ${
-                isActive
-                  ? 'text-[#071B3A] font-bold bg-[#EDF3FC]'
-                  : 'text-[#5A6B82] hover:text-[#071B3A] font-medium'
+              title={item.label}
+              className={`min-w-0 min-h-[44px] w-full flex flex-col items-center justify-center rounded-full transition-all ${
+                isActive ? 'text-white' : 'text-[#A1A1B5] hover:text-white'
               }`}
             >
-              <Icon
-                className={`w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 ${
-                  isActive ? 'text-[#236BCE] stroke-[2.4px]' : 'stroke-[1.85px]'
+              <span
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+                  isActive
+                    ? 'zed-btn-icon ring-2 ring-[#FACC15]/85 shadow-[0_6px_22px_rgba(147,51,234,0.65)]'
+                    : 'bg-transparent'
                 }`}
-              />
-              <span className="text-[10px] sm:text-[11px] leading-tight mt-1 tracking-tight truncate max-w-full">
-                {item.label}
+              >
+                <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'stroke-[2.4px] text-[#FDE047]' : 'stroke-[1.9px]'}`} />
               </span>
+              <span className="sr-only">{item.label}</span>
             </button>
           );
         })}
