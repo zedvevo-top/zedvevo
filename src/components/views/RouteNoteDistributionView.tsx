@@ -27,11 +27,13 @@ import {
 import {
   AFRICAN_AND_GLOBAL_COUNTRIES,
   ZAMBIA_COUNTRY,
+  ensureCountryCode,
   fetchDetectedCountryInfo,
   findCountryInfo,
   formatZmwWithLocal,
   isZambiaCountry,
 } from '../../utils/africanCountries';
+import { MobileMoneyPhoneInput } from '../MobileMoneyPhoneInput';
 import { DistributionStudioPanel } from './DistributionStudioPanel';
 
 const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
@@ -296,7 +298,9 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       const res = await initiateRouteNotePaymentApi({
         paymentMode: effectiveMode,
         method: effectiveMode === 'mobile_money' ? effectiveNetwork : 'Visa / Mastercard',
-        phoneNumber: phoneNumber.trim() || undefined,
+        phoneNumber: phoneNumber.trim()
+          ? ensureCountryCode(phoneNumber, selectedCountry).formatted
+          : undefined,
         countryCode: selectedCountry.code,
         countryName: selectedCountry.name,
         customerName: customerName.trim() || currentProfile?.displayName || 'Artist',
@@ -642,29 +646,15 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                           ))}
                         </div>
 
-                        <div>
-                          <label className="block text-xs font-bold text-zinc-200 mb-1.5">
-                            Mobile Money Phone Number
-                          </label>
-                          <input
-                            type="tel"
-                            required
-                            value={phoneNumber}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setPhoneNumber(val);
-                              const detected = detectZambianNetwork(val);
-                              if (detected) setNetwork(detected);
-                            }}
-                            placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                            className="w-full rounded-xl bg-[#151520] border border-white/15 px-3.5 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
-                          />
-                          {detectZambianNetwork(phoneNumber) && (
-                            <p className="text-[11px] text-[#C8F900] mt-1 font-semibold">
-                              Detected network: {detectZambianNetwork(phoneNumber)}
-                            </p>
-                          )}
-                        </div>
+                        <MobileMoneyPhoneInput
+                          label="Mobile Money Phone Number"
+                          value={phoneNumber}
+                          onChange={setPhoneNumber}
+                          countryCode={selectedCountry.code}
+                          onCountryChange={(c) => setCountryCode(c.code)}
+                          onNetworkDetected={(net) => setNetwork(net)}
+                          required
+                        />
                       </>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

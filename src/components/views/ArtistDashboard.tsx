@@ -50,8 +50,11 @@ import {
   materializePickedFile,
   updateLipilaUploadStageApi,
   fetchMyLipilaTransactionsApi,
+  fetchSongUploadPipelineApi,
+  retrySongPublishJobApi,
   pollLipilaPaymentStatusApi,
   MyLipilaTransactionItem,
+  SongPipelineItem,
 } from '../../services/uploadService';
 import { AccountRole, ArtistMembershipRecord, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
@@ -353,6 +356,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const publishedProofRef = useRef<Set<string>>(new Set());
   const musicUploadAbortRef = useRef<AbortController | null>(null);
   const [serverMyPayments, setServerMyPayments] = useState<MyLipilaTransactionItem[]>([]);
+  const [songPipelineItems, setSongPipelineItems] = useState<SongPipelineItem[]>([]);
+  const [retryingPipelineRef, setRetryingPipelineRef] = useState<string | null>(null);
+  const refreshSongPipeline = async () => {
+    const res = await fetchSongUploadPipelineApi().catch(() => ({ items: [] as SongPipelineItem[], missingTable: false }));
+    setSongPipelineItems(res.items);
+  };
   const songDraftRef = useRef({
     songUploadId,
     songTitle,
@@ -454,6 +463,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   useEffect(() => {
     if (!firebaseUser) {
       setServerMyPayments([]);
+      setSongPipelineItems([]);
       return;
     }
     let active = true;
@@ -490,6 +500,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     };
     const loadMine = () => {
       void fetchMyLipilaTransactionsApi().then(applyLoadedList);
+      void fetchSongUploadPipelineApi().then((res) => {
+        if (!active) return;
+        setSongPipelineItems(res.items);
+        for (const item of res.items) {
+          if (item.paymentStatus === 'FAILED') {
+            setVerifiedSongProof((prev) => (prev?.paymentReference === item.paymentReference ? null : prev));
+          }
+        }
+      });
     };
     loadMine();
 
@@ -1048,6 +1067,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         shareUrl: songShareUrl,
         publishedAt: new Date().toISOString(),
       });
+      void refreshSongPipeline();
       triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home&share_uploaded=1', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
@@ -1103,6 +1123,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       }
       setMusicSubmitting(false);
       setMusicStepLabel('');
+      void refreshSongPipeline();
     }
   };
   runSongPublishRef.current = (proof: VerifiedUploadPaymentProof) => executeSongProcessingAndPublish(proof);
@@ -1546,6 +1567,51 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       status: 'failed',
       message: cancelNote,
     }).catch(() => {});
+    void refreshSongPipeline();
+  };
+
+  const handleRetrySongPipelineItem = async (item: SongPipelineItem) => {
+    if (item.paymentStatus !== 'SUCCESSFUL') return;
+    setRetryingPipelineRef(item.paymentReference);
+    try {
+      const res = await retrySongPublishJobApi(item.paymentReference);
+      if (!res.ok || !res.uploadAuthToken) {
+        setMusicStatusMsg({
+          type: 'warning',
+          canRetry: false,
+          text: res.error || 'Could not re-queue this paid song upload.',
+        });
+        return;
+      }
+      const restored: VerifiedUploadPaymentProof = {
+        uploadAuthToken: res.uploadAuthToken,
+        paymentReference: res.paymentReference || item.paymentReference,
+        providerTransactionId: item.paymentReference,
+        uploadId: res.uploadId || item.uploadId || songUploadId,
+        network: 'MTN Mobile Money',
+        phoneNumber: '',
+        amount: Number(res.amount ?? item.amount ?? songFeeZmw),
+      };
+      if (res.uploadId) setSongUploadId(res.uploadId);
+      if ((res.title || item.title) && !songTitle) setSongTitle(res.title || item.title || '');
+      setVerifiedSongProof(restored);
+      verifiedSongProofRef.current = restored;
+      await refreshSongPipeline();
+      if (songDraftRef.current.audioFile && songDraftRef.current.coverFile) {
+        setMusicStatusMsg({
+          type: 'success',
+          text: `Payment verified (${restored.paymentReference}). Re-queued and publishing automatically without extra charge...`,
+        });
+        void executeSongProcessingAndPublish(restored);
+      } else {
+        setMusicStatusMsg({
+          type: 'success',
+          text: `Payment verified (${restored.paymentReference}) and re-queued! Re-select your audio file & cover artwork below, then tap Publish — you will NOT be charged again.`,
+        });
+      }
+    } finally {
+      setRetryingPipelineRef(null);
+    }
   };
 
   const handlePaymentVerified = (proof: VerifiedUploadPaymentProof) => {
@@ -2390,6 +2456,102 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   </span>
                 </div>
               ))}
+
+          {songPipelineItems.length > 0 && (
+            <div className="rounded-2xl p-4 bg-[#151520] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-[#C8F900]" />
+                  <h4 className="text-xs font-extrabold text-white tracking-wide">
+                    Song Payment &amp; Auto-Publish Queue
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshSongPipeline()}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-300 hover:text-white"
+                >
+                  <RefreshCw className="w-3 h-3" /> Refresh
+                </button>
+              </div>
+              <div className="space-y-2">
+                {songPipelineItems.slice(0, 6).map((item) => {
+                  const isPaid = item.paymentStatus === 'SUCCESSFUL';
+                  const isFailedPayment = item.paymentStatus === 'FAILED';
+                  const jobStatus = item.uploadStatus || (isPaid ? 'QUEUED' : isFailedPayment ? 'FAILED' : 'PENDING');
+                  const canRetryPaid = isPaid && (jobStatus === 'QUEUED' || jobStatus === 'FAILED');
+                  return (
+                    <div
+                      key={item.paymentId}
+                      className={`rounded-xl p-3 border text-xs flex flex-wrap items-center justify-between gap-2.5 ${
+                        isFailedPayment
+                          ? 'bg-rose-500/10 border-rose-400/30 text-rose-100'
+                          : jobStatus === 'PUBLISHED'
+                            ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-100'
+                            : isPaid
+                              ? 'bg-amber-500/10 border-amber-400/30 text-amber-100'
+                              : 'bg-[#0B0B12] border-white/10 text-zinc-200'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-extrabold text-white truncate max-w-[200px]">
+                            {item.title || 'Song Upload'}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-400">
+                            {item.paymentReference}
+                          </span>
+                          <span className="text-[10px] font-bold text-zinc-300 tabular-nums">
+                            · K{item.amount} {item.currency}
+                          </span>
+                        </div>
+                        <p className="text-[11px] opacity-85">
+                          {isFailedPayment
+                            ? `Payment failed — not uploaded.${item.failureReason ? ` ${item.failureReason}` : ''}`
+                            : jobStatus === 'PUBLISHED'
+                              ? 'Payment verified & song automatically published.'
+                              : jobStatus === 'UPLOADING' || item.queueStatus === 'PROCESSING'
+                                ? 'Payment verified — uploading & publishing automatically...'
+                                : jobStatus === 'FAILED'
+                                  ? `Payment verified, upload interrupted${item.errorMessage ? `: ${item.errorMessage}` : '.'} Retry without paying again.`
+                                  : isPaid
+                                    ? 'Payment verified — queued for automatic publishing.'
+                                    : 'Waiting for payment confirmation before uploading.'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                            isFailedPayment
+                              ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                              : jobStatus === 'PUBLISHED'
+                                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                                : isPaid
+                                  ? 'bg-[#D946EF]/20 border-[#D946EF]/40 text-[#C8F900]'
+                                  : 'bg-white/5 border-white/15 text-zinc-300'
+                          }`}
+                        >
+                          {isFailedPayment ? 'NOT UPLOADED' : jobStatus}
+                        </span>
+                        {canRetryPaid && (
+                          <button
+                            type="button"
+                            disabled={retryingPipelineRef === item.paymentReference || musicSubmitting}
+                            onClick={() => void handleRetrySongPipelineItem(item)}
+                            className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#05050A] font-extrabold px-3 py-1 rounded-full text-[10px]"
+                          >
+                            {retryingPipelineRef === item.paymentReference
+                              ? 'Queuing...'
+                              : 'Retry Publish (Free)'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="rounded-2xl p-4 bg-[#151520] border border-[#D946EF]/30 flex items-start gap-3">
             {jingleSettings.enabled && jingleSettings.jingleUrl ? (

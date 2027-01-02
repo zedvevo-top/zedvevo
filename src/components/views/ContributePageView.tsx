@@ -20,11 +20,13 @@ import {
   ZAMBIA_COUNTRY,
   convertLocalToZmw,
   convertZmwToLocal,
+  ensureCountryCode,
   fetchDetectedCountryInfo,
   findCountryInfo,
   formatLocalAmount,
   isZambiaCountry,
 } from '../../utils/africanCountries';
+import { MobileMoneyPhoneInput } from '../MobileMoneyPhoneInput';
 import { useZedvevo } from '../../context/ZedvevoContext';
 
 const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
@@ -225,7 +227,10 @@ export const ContributePageView: React.FC = () => {
           countryName: selectedCountry.name,
           currency: selectedCountry.currency,
           method: activeMode === 'card' ? 'Visa / Mastercard' : effectiveNetwork,
-          phoneNumber: activeMode === 'mobile_money' ? phoneNumber.trim() : cardPhone.trim(),
+          phoneNumber:
+            activeMode === 'mobile_money'
+              ? ensureCountryCode(phoneNumber, selectedCountry).formatted
+              : ensureCountryCode(cardPhone, selectedCountry).formatted || cardPhone.trim(),
           supporterName: supporterName.trim() || 'Supporter',
           supporterEmail:
             (activeMode === 'card' ? cardEmail.trim() : firebaseUser?.email || currentProfile?.contactEmail) ||
@@ -426,18 +431,13 @@ export const ContributePageView: React.FC = () => {
                       </button>
                     ))}
                   </div>
-                  <input
-                    type="tel"
-                    required
+                  <MobileMoneyPhoneInput
                     value={phoneNumber}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setPhoneNumber(val);
-                      const detected = detectZambianNetwork(val);
-                      if (detected) setNetwork(detected);
-                    }}
-                    placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                    className="w-full rounded-xl bg-[#151520] border border-white/15 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
+                    onChange={setPhoneNumber}
+                    countryCode={selectedCountry.code}
+                    onCountryChange={(c) => setCountryCode(c.code)}
+                    onNetworkDetected={(net) => setNetwork(net)}
+                    required
                   />
                   <input
                     type="text"

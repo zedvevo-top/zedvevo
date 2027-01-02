@@ -142,6 +142,13 @@ import {
   type SupabaseTableName,
 } from './server/supabaseService.ts';
 import {
+  authorizeSongRetryForPayment,
+  listArtistSongUploadPipeline,
+  processSongPaymentRpc,
+  updateSongUploadJobStatus,
+  upsertSongPaymentPending,
+} from './server/songPublishService.ts';
+import {
   activateArtistMembership,
   adminUpdateArtistMembership,
   claimFreeArtwork,
@@ -1375,19 +1382,39 @@ function verifyUploadAuthToken(
 }
 
 function normalizeZambianMobile(raw: string): string | null {
-  const digits = raw.replace(/[\s\-().+]/g, '');
+  let digits = raw.replace(/[\s\-().+]/g, '');
+  if (digits.startsWith('00260')) digits = digits.slice(2);
   if (/^260(9[567]|7[567])\d{7}$/.test(digits)) return digits;
   if (/^0(9[567]|7[567])\d{7}$/.test(digits)) return `260${digits.slice(1)}`;
   if (/^(9[567]|7[567])\d{7}$/.test(digits)) return `260${digits}`;
   return null;
 }
 
-function normalizeMobileMoneyNumber(raw: string): string | null {
-  const zm = normalizeZambianMobile(raw);
+function normalizeMobileMoneyNumber(raw: string, defaultDialCode = '260'): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  const zm = normalizeZambianMobile(trimmed);
   if (zm) return zm;
-  const digits = raw.replace(/[\s\-().+]/g, '');
-  if (/^\d{8,15}$/.test(digits)) return digits;
-  return null;
+
+  const fallbackDial = String(defaultDialCode || '260').replace(/\D/g, '') || '260';
+  const compact = trimmed.replace(/[\s\-().]/g, '');
+  let digits = compact.replace(/^\+/, '').replace(/^00/, '').replace(/\D/g, '');
+  if (!digits) return null;
+
+  // Explicit international prefix (+ or 00) already includes the country code
+  if (compact.startsWith('+') || compact.startsWith('00')) {
+    return /^\d{9,15}$/.test(digits) ? digits : null;
+  }
+
+  // Local number starting with 0 (e.g. 0712345678) -> attach detected/default country code
+  if (digits.startsWith('0') && digits.length >= 8 && digits.length <= 11) {
+    digits = `${fallbackDial}${digits.slice(1)}`;
+  } else if (digits.length >= 8 && digits.length <= 9) {
+    // Bare national number without leading 0 -> attach default country code
+    digits = `${fallbackDial}${digits}`;
+  }
+
+  return /^\d{9,15}$/.test(digits) ? digits : null;
 }
 
 function mapMethodToLipilaType(method: MobileMoneyMethod): string {
@@ -5205,6 +5232,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         writeLedger(ledger);
         void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
         broadcastPaymentSync(tx);
+        if (tx.uploadType === 'song') {
+          void updateSongUploadJobStatus({
+            paymentReference: tx.paymentReference,
+            songId: tx.uploadId || undefined,
+            status: 'UPLOADING',
+            incrementAttempt: true,
+            userAccessToken: extractSupabaseToken(req),
+          }).catch(() => {});
+        }
       }
     };
 
@@ -8741,6 +8777,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
         await persistLipilaTxToFirestore(txRecord, req.authToken);
         broadcastPaymentSync(txRecord);
+        if (uploadType === 'song' && req.uid) {
+          void processSongPaymentRpc({
+            paymentReference,
+            artistId: req.uid,
+            uploadId: uploadId.trim(),
+            amount: requiredFeeZmw,
+            currency: 'ZMW',
+            title: cleanTitle,
+            success: false,
+            failureReason: failReason,
+            gatewayResponse: data,
+            userAccessToken: extractSupabaseToken(req),
+          }).catch(() => {});
+        }
 
         res.status(response.status === 402 ? 402 : response.status).json({
           configured: true,
@@ -8839,6 +8889,46 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(txRecord, req.authToken);
       broadcastPaymentSync(txRecord);
+      if (uploadType === 'song' && req.uid) {
+        const sbTok = extractSupabaseToken(req);
+        if (resolvedStatus === 'paid') {
+          await processSongPaymentRpc({
+            paymentReference,
+            artistId: req.uid,
+            uploadId: uploadId.trim(),
+            amount: requiredFeeZmw,
+            currency: 'ZMW',
+            title: cleanTitle,
+            success: true,
+            gatewayResponse: data,
+            userAccessToken: sbTok,
+          }).catch(() => {});
+        } else if (isFailedInit) {
+          await processSongPaymentRpc({
+            paymentReference,
+            artistId: req.uid,
+            uploadId: uploadId.trim(),
+            amount: requiredFeeZmw,
+            currency: 'ZMW',
+            title: cleanTitle,
+            success: false,
+            failureReason: resolvedFailureReason,
+            gatewayResponse: data,
+            userAccessToken: sbTok,
+          }).catch(() => {});
+        } else {
+          await upsertSongPaymentPending({
+            artistId: req.uid,
+            uploadId: uploadId.trim(),
+            paymentReference,
+            amount: requiredFeeZmw,
+            currency: 'ZMW',
+            title: cleanTitle,
+            gatewayResponse: data,
+            userAccessToken: sbTok,
+          }).catch(() => {});
+        }
+      }
 
       res.json({
         configured: true,
@@ -8885,6 +8975,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       writeLedger(ledger);
       await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
       broadcastPaymentSync(txRecord);
+      if (uploadType === 'song' && req.uid) {
+        void processSongPaymentRpc({
+          paymentReference,
+          artistId: req.uid,
+          uploadId: uploadId.trim(),
+          amount: requiredFeeZmw,
+          currency: 'ZMW',
+          title: cleanTitle,
+          success: false,
+          failureReason: failReason,
+          gatewayResponse: { error: failReason },
+          userAccessToken: extractSupabaseToken(req),
+        }).catch(() => {});
+      }
 
       res.status(502).json({
         configured: true,
@@ -9089,6 +9193,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
         await persistLipilaTxToFirestore(tx, req.authToken);
         broadcastPaymentSync(tx);
+        if (tx.uploadType === 'song' && tx.userId) {
+          await processSongPaymentRpc({
+            paymentReference: tx.paymentReference,
+            artistId: tx.userId,
+            uploadId: tx.uploadId,
+            amount: expectedTxAmount,
+            currency: tx.currency || 'ZMW',
+            title: tx.title,
+            success: false,
+            failureReason: failReason,
+            gatewayResponse: gw.raw,
+            userAccessToken: extractSupabaseToken(req),
+          }).catch(() => {});
+        }
         res.status(400).json({
           status: 'failed',
           workflowStatus: 'PAYMENT_FAILED',
@@ -9124,6 +9242,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
+      if (tx.uploadType === 'song' && tx.userId) {
+        await processSongPaymentRpc({
+          paymentReference: tx.paymentReference,
+          artistId: tx.userId,
+          uploadId: tx.uploadId,
+          amount: expectedTxAmount,
+          currency: tx.currency || 'ZMW',
+          title: tx.title,
+          success: true,
+          gatewayResponse: gw.raw,
+          userAccessToken: extractSupabaseToken(req),
+        }).catch(() => {});
+      }
       void sendWebPushToTopic('admin', {
         title: `Payment Received: K${expectedTxAmount} ZMW`,
         body: `${tx.userEmail || 'Artist'} paid for ${tx.uploadType}${tx.title ? ` "${tx.title}"` : ''} via ${tx.paymentMethod}.`,
@@ -9209,6 +9340,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req));
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
+      if (finalTerminalFail && tx.uploadType === 'song' && tx.userId) {
+        await processSongPaymentRpc({
+          paymentReference: tx.paymentReference,
+          artistId: tx.userId,
+          uploadId: tx.uploadId,
+          amount: expectedTxAmount,
+          currency: tx.currency || 'ZMW',
+          title: tx.title,
+          success: false,
+          failureReason: finalMsg,
+          gatewayResponse: gw.raw,
+          userAccessToken: extractSupabaseToken(req),
+        }).catch(() => {});
+      }
     }
 
     res.json({
@@ -9366,6 +9511,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     writeLedger(ledger);
     await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
     broadcastPaymentSync(tx);
+    if (tx.uploadType === 'song') {
+      const mappedJobStatus =
+        nextStage === 'UPLOAD_COMPLETED'
+          ? 'PUBLISHED'
+          : nextStage === 'UPLOAD_FAILED'
+            ? 'FAILED'
+            : 'UPLOADING';
+      void updateSongUploadJobStatus({
+        paymentReference: tx.paymentReference,
+        songId: tx.uploadId || undefined,
+        contentId: typeof contentId === 'string' && contentId.trim() ? contentId.trim() : tx.contentId,
+        status: mappedJobStatus,
+        errorMessage: mappedJobStatus === 'FAILED' ? tx.mediaError : undefined,
+        publishedAt: mappedJobStatus === 'PUBLISHED' ? nowIso : undefined,
+        incrementAttempt: mappedJobStatus === 'UPLOADING',
+        userAccessToken: extractSupabaseToken(req),
+      }).catch(() => {});
+    }
     res.json({ ok: true, transaction: { ...tx, gatewayResponse: undefined } });
   }));
 
@@ -9422,6 +9585,82 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         };
       });
     res.json({ transactions: mine });
+  }));
+
+  // Fetch authenticated artist's song_payments + song_upload_jobs + song_publish_queue pipeline
+  app.get('/api/payments/song-pipeline', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    const sbToken = extractSupabaseToken(req);
+    const result = await listArtistSongUploadPipeline(req.uid || '', sbToken);
+    if (!result.ok && !result.missingTable) {
+      res.status(503).json({ items: [], error: result.error || 'Could not load song publishing pipeline.' });
+      return;
+    }
+    res.json({
+      items: result.items,
+      missingTable: Boolean(result.missingTable),
+    });
+  }));
+
+  // Re-queue a failed or stalled song publish job ONLY if payment_status === 'SUCCESSFUL'
+  app.post('/api/payments/song-pipeline/retry', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const paymentReference = typeof req.body?.paymentReference === 'string' ? req.body.paymentReference.trim() : '';
+    const sbToken = extractSupabaseToken(req);
+    const authRes = await authorizeSongRetryForPayment({
+      artistId: req.uid || '',
+      paymentReference,
+      userAccessToken: sbToken,
+    });
+    if (!authRes.ok || !authRes.payment) {
+      res.status(authRes.statusCode).json({ error: authRes.error || 'Retry denied.' });
+      return;
+    }
+    const ledger = readLedger();
+    let tx = ledger.transactions[paymentReference];
+    if (!tx) {
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken).catch(() => ({
+        transactions: {} as Record<string, LipilaLedgerTransaction>,
+        webhooks: [] as LipilaWebhookLog[],
+      }));
+      tx = sbStore.transactions[paymentReference];
+    }
+    if (tx) {
+      tx.mediaProcessingFailed = false;
+      tx.mediaError = undefined;
+      if (tx.workflowStatus !== 'UPLOAD_COMPLETED') {
+        tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
+      }
+      tx.updatedAt = new Date().toISOString();
+      ledger.transactions[paymentReference] = tx;
+      writeLedger(ledger);
+      void saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken).catch(() => {});
+      broadcastPaymentSync(tx);
+    }
+    const meta = (authRes.payment.gateway_response || {}) as Record<string, unknown>;
+    const proofToken =
+      tx?.uploadAuthProof ||
+      mintUploadAuthToken({
+        paymentReference: authRes.payment.payment_reference,
+        uploadId: (typeof meta.zed_upload_id === 'string' && meta.zed_upload_id) || tx?.uploadId || authRes.payment.song_id || paymentReference,
+        uploadType: 'song',
+        userId: req.uid || '',
+        providerTransactionId: tx?.providerTransactionId || authRes.payment.payment_reference,
+        amount: Number(authRes.payment.amount || DEFAULT_UPLOAD_FEE_ZMW),
+        currency: 'ZMW',
+        verifiedAt: authRes.payment.verified_at || new Date().toISOString(),
+      });
+    res.json({
+      ok: true,
+      paymentReference: authRes.payment.payment_reference,
+      uploadStatus: 'QUEUED',
+      queueStatus: 'QUEUED',
+      title: (typeof meta.zed_title === 'string' && meta.zed_title) || tx?.title,
+      uploadId: (typeof meta.zed_upload_id === 'string' && meta.zed_upload_id) || tx?.uploadId,
+      amount: Number(authRes.payment.amount || 0),
+      currency: authRes.payment.currency || 'ZMW',
+      verifiedAt: authRes.payment.verified_at,
+      uploadAuthToken: proofToken,
+    });
   }));
 
   function verifyLipilaWebhookAuthenticity(
@@ -9866,6 +10105,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (updatedUploadTx) {
       await persistLipilaTxToFirestore(updatedUploadTx).catch(() => {});
       broadcastPaymentSync(updatedUploadTx);
+      if (updatedUploadTx.uploadType === 'song' && updatedUploadTx.userId) {
+        if (updatedUploadTx.status === 'paid') {
+          await processSongPaymentRpc({
+            paymentReference: updatedUploadTx.paymentReference,
+            artistId: updatedUploadTx.userId,
+            uploadId: updatedUploadTx.uploadId,
+            amount: Number(updatedUploadTx.amount || DEFAULT_UPLOAD_FEE_ZMW),
+            currency: updatedUploadTx.currency || 'ZMW',
+            title: updatedUploadTx.title,
+            success: true,
+            gatewayResponse: updatedUploadTx.gatewayResponse,
+          }).catch(() => {});
+        } else if (isLipilaTerminalFailureStatus(updatedUploadTx.status)) {
+          await processSongPaymentRpc({
+            paymentReference: updatedUploadTx.paymentReference,
+            artistId: updatedUploadTx.userId,
+            uploadId: updatedUploadTx.uploadId,
+            amount: Number(updatedUploadTx.amount || DEFAULT_UPLOAD_FEE_ZMW),
+            currency: updatedUploadTx.currency || 'ZMW',
+            title: updatedUploadTx.title,
+            success: false,
+            failureReason: updatedUploadTx.failureReason || `Payment ${updatedUploadTx.status}.`,
+            gatewayResponse: updatedUploadTx.gatewayResponse,
+          }).catch(() => {});
+        }
+      }
       if (updatedUploadTx.status === 'paid') {
         void sendWebPushToTopic('admin', {
           title: `Payment Received: K${updatedUploadTx.amount} ZMW`,
@@ -20457,6 +20722,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
+                    if (matchedTx.uploadType === 'song' && matchedTx.userId) {
+                      await processSongPaymentRpc({
+                        paymentReference: matchedTx.paymentReference,
+                        artistId: matchedTx.userId,
+                        uploadId: matchedTx.uploadId,
+                        amount: expectedTxAmt,
+                        currency: matchedTx.currency || 'ZMW',
+                        title: matchedTx.title,
+                        success: true,
+                        gatewayResponse: gw.raw,
+                        userAccessToken: extractSupabaseToken(req),
+                      }).catch(() => {});
+                    }
                   } else if (gw.ok && gw.status === 'paid') {
                     matchedTx.status = 'failed';
                     matchedTx.workflowStatus = 'PAYMENT_FAILED';
@@ -20470,6 +20748,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
+                    if (matchedTx.uploadType === 'song' && matchedTx.userId) {
+                      await processSongPaymentRpc({
+                        paymentReference: matchedTx.paymentReference,
+                        artistId: matchedTx.userId,
+                        uploadId: matchedTx.uploadId,
+                        amount: expectedTxAmt,
+                        currency: matchedTx.currency || 'ZMW',
+                        title: matchedTx.title,
+                        success: false,
+                        failureReason: matchedTx.failureReason,
+                        gatewayResponse: gw.raw,
+                        userAccessToken: extractSupabaseToken(req),
+                      }).catch(() => {});
+                    }
                   } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
                     matchedTx.status = gw.status;
                     matchedTx.workflowStatus = 'PAYMENT_FAILED';
@@ -20484,6 +20776,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
                     await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
                     broadcastPaymentSync(matchedTx);
+                    if (matchedTx.uploadType === 'song' && matchedTx.userId) {
+                      await processSongPaymentRpc({
+                        paymentReference: matchedTx.paymentReference,
+                        artistId: matchedTx.userId,
+                        uploadId: matchedTx.uploadId,
+                        amount: expectedTxAmt,
+                        currency: matchedTx.currency || 'ZMW',
+                        title: matchedTx.title,
+                        success: false,
+                        failureReason: matchedTx.failureReason,
+                        gatewayResponse: gw.raw,
+                        userAccessToken: extractSupabaseToken(req),
+                      }).catch(() => {});
+                    }
                   }
                 }
               }
@@ -20630,6 +20936,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           writeLedger(ledger);
           void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
           broadcastPaymentSync(tx);
+          if (tx.uploadType === 'song' && table === 'music_tracks') {
+            void updateSongUploadJobStatus({
+              paymentReference: tx.paymentReference,
+              songId: tx.uploadId || undefined,
+              contentId: savedId || undefined,
+              status: 'PUBLISHED',
+              publishedAt: tx.updatedAt,
+              userAccessToken: sbToken,
+            }).catch(() => {});
+          }
         }
       }
       publicCatalogCache = null;

@@ -159,3 +159,117 @@ export async function fetchDetectedCountryInfo(preferred?: string): Promise<Coun
   }
   return detectBrowserCountryInfo();
 }
+
+const COUNTRIES_BY_DIAL_LENGTH = [...AFRICAN_AND_GLOBAL_COUNTRIES]
+  .filter((c) => c.dialCode && c.dialCode !== '+' && /^\+\d+$/.test(c.dialCode))
+  .sort((a, b) => b.dialCode.length - a.dialCode.length);
+
+/**
+ * Detects a country from an entered/pasted phone number starting with +, 00, or
+ * a full international dial code (e.g. "260971234567", "+254712345678").
+ * Returns null for local numbers starting with a single "0" (e.g. "0971234567").
+ */
+export function detectCountryByPhone(raw?: string | null): CountryCurrencyInfo | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const compact = trimmed.replace(/[\s\-().]/g, '');
+
+  // Explicit international prefix (+ or 00)
+  let intlDigits: string | null = null;
+  if (compact.startsWith('+')) {
+    intlDigits = compact.slice(1).replace(/\D/g, '');
+  } else if (compact.startsWith('00')) {
+    intlDigits = compact.slice(2).replace(/\D/g, '');
+  } else if (/^\d{10,15}$/.test(compact) && !compact.startsWith('0')) {
+    // Bare digits long enough to include a country code (e.g. 260971234567)
+    intlDigits = compact;
+  }
+
+  if (!intlDigits || intlDigits.length < 2) return null;
+
+  for (const country of COUNTRIES_BY_DIAL_LENGTH) {
+    const dialDigits = country.dialCode.slice(1);
+    if (intlDigits.startsWith(dialDigits)) {
+      // Avoid misclassifying 10-digit local numbers starting with "1" unless explicit +/00
+      if (!compact.startsWith('+') && !compact.startsWith('00') && dialDigits.length === 1) {
+        continue;
+      }
+      // Avoid misclassifying 9-digit local Zambian numbers (e.g. 971234567) or short prefixes
+      if (!compact.startsWith('+') && !compact.startsWith('00') && intlDigits.length - dialDigits.length < 7) {
+        continue;
+      }
+      return country;
+    }
+  }
+  return null;
+}
+
+/**
+ * Splits a phone string into its country and local national digits (without leading 0).
+ */
+export function splitPhoneIntoCountryAndLocal(
+  raw: string,
+  fallbackCountry: CountryCurrencyInfo = ZAMBIA_COUNTRY
+): { country: CountryCurrencyInfo; localDigits: string; detected: boolean } {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { country: fallbackCountry, localDigits: '', detected: false };
+  }
+  const detectedCountry = detectCountryByPhone(trimmed);
+  const compact = trimmed.replace(/[\s\-().]/g, '');
+
+  if (detectedCountry) {
+    const dialDigits = detectedCountry.dialCode.slice(1);
+    let digits = compact.replace(/^\+/, '').replace(/^00/, '').replace(/\D/g, '');
+    if (digits.startsWith(dialDigits)) {
+      digits = digits.slice(dialDigits.length);
+    }
+    digits = digits.replace(/^0+/, '');
+    return { country: detectedCountry, localDigits: digits, detected: true };
+  }
+
+  const fbDialDigits = (fallbackCountry.dialCode || '+260').replace(/\D/g, '');
+  let digits = compact.replace(/^\+/, '').replace(/\D/g, '');
+  if (fbDialDigits && digits.startsWith(fbDialDigits) && digits.length > fbDialDigits.length + 5) {
+    digits = digits.slice(fbDialDigits.length);
+  }
+  digits = digits.replace(/^0+/, '');
+  return { country: fallbackCountry, localDigits: digits, detected: false };
+}
+
+/**
+ * Always returns the phone number with its country code attached (e.g. "+260971234567").
+ */
+export function ensureCountryCode(
+  raw: string,
+  fallbackCountry: CountryCurrencyInfo = ZAMBIA_COUNTRY
+): { formatted: string; digits: string; localDigits: string; country: CountryCurrencyInfo; detected: boolean } {
+  const { country, localDigits, detected } = splitPhoneIntoCountryAndLocal(raw, fallbackCountry);
+  const dialCode = country.dialCode && country.dialCode !== '+' ? country.dialCode : fallbackCountry.dialCode || '+260';
+  const dialDigits = dialCode.replace(/\D/g, '');
+  const formatted = localDigits ? `+${dialDigits}${localDigits}` : '';
+  const digits = localDigits ? `${dialDigits}${localDigits}` : '';
+  return { formatted, digits, localDigits, country, detected };
+}
+
+export function detectZambianMobileNetwork(
+  raw?: string | null
+): 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money' | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  let local = digits;
+  if (local.startsWith('00260')) local = local.slice(5);
+  else if (local.startsWith('260')) local = local.slice(3);
+  if (local.startsWith('0')) local = local.slice(1);
+  if (/^(96|76)/.test(local)) return 'MTN Mobile Money';
+  if (/^(97|77)/.test(local)) return 'Airtel Money';
+  if (/^(95|75)/.test(local)) return 'Zamtel Money';
+  return null;
+}
+
+export function getDialCodeForCountry(codeOrName?: string | null): string {
+  const info = findCountryInfo(codeOrName);
+  return info.dialCode && info.dialCode !== '+' ? info.dialCode : '+260';
+}
+

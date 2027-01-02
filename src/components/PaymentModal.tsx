@@ -25,11 +25,13 @@ import { initiateLipilaCardPaymentApi } from '../services/auditLogService';
 import {
   AFRICAN_AND_GLOBAL_COUNTRIES,
   ZAMBIA_COUNTRY,
+  ensureCountryCode,
   fetchDetectedCountryInfo,
   findCountryInfo,
   formatZmwWithLocal,
   isZambiaCountry,
 } from '../utils/africanCountries';
+import { MobileMoneyPhoneInput } from './MobileMoneyPhoneInput';
 
 export interface VerifiedUploadPaymentProof {
   uploadAuthToken: string;
@@ -458,9 +460,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
 
     const activeMode = payMethod;
-    const cleanPhone = phoneNumber.trim();
+    const ensuredPhone = phoneNumber.trim() ? ensureCountryCode(phoneNumber, selectedCountry) : null;
+    const cleanPhone = ensuredPhone?.formatted || '';
     if (!isFreeUpload && activeMode === 'mobile_money' && !cleanPhone) {
-      setErrorDetail(`Enter your Mobile Money phone number (e.g. ${selectedCountry.dialCode}... or 097xxxxxxx).`);
+      setErrorDetail(`Enter your Mobile Money phone number (country code ${selectedCountry.dialCode} is added automatically).`);
       return;
     }
 
@@ -746,6 +749,30 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </span>
               <span className="text-[#C8F900] font-extrabold tabular-nums shrink-0">{pct}%</span>
             </div>
+            {/* Auto-publish pipeline steps */}
+            {uploadType === 'song' && (
+              <div className="grid grid-cols-4 gap-1.5 pb-1">
+                {[
+                  { label: 'Paid', active: true, done: true },
+                  { label: 'Queued', active: pct >= 5, done: pct >= 12 || isSuccess },
+                  { label: 'Uploading', active: pct >= 12 && !isWarning, done: isSuccess },
+                  { label: 'Published', active: isSuccess, done: isSuccess },
+                ].map((step) => (
+                  <div
+                    key={step.label}
+                    className={`rounded-lg px-2 py-1 text-center text-[10px] font-extrabold border ${
+                      step.done
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                        : step.active
+                          ? 'bg-[#D946EF]/20 border-[#D946EF]/45 text-[#C8F900]'
+                          : 'bg-white/5 border-white/10 text-zinc-500'
+                    }`}
+                  >
+                    {step.label}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-300 ${
@@ -954,19 +981,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-zinc-200 mb-1">
-                        Mobile Money Number
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
-                        className="w-full bg-[#151520] border border-white/15 rounded-xl px-4 py-2.5 text-sm font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
-                      />
-                    </div>
+                    <MobileMoneyPhoneInput
+                      label="Mobile Money Number"
+                      value={phoneNumber}
+                      onChange={setPhoneNumber}
+                      countryCode={selectedCountry.code}
+                      onCountryChange={(c) => setCountryCode(c.code)}
+                      onNetworkDetected={(net) => setNetwork(net)}
+                      required
+                    />
                   </>
                 )}
 
@@ -1165,8 +1188,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {paymentReference && (
                 <p className="text-[11px] font-mono text-zinc-400">Ref: {paymentReference}</p>
               )}
+              <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-[11px] font-bold text-rose-200">
+                Upload blocked — your {uploadType === 'song' ? 'song' : 'video'} was NOT uploaded or published.
+              </div>
               <p className="text-xs text-zinc-400">
-                Please top up your mobile-money account and tap Retry Payment. Your upload details are preserved.
+                Please top up your mobile-money account and tap Retry Payment. Your details are preserved.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2.5 pt-2">
@@ -1218,8 +1244,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {paymentReference && (
                 <p className="text-[11px] font-mono text-zinc-400">Ref: {paymentReference}</p>
               )}
+              <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-[11px] font-bold text-rose-200">
+                Upload blocked — your {uploadType === 'song' ? 'song' : 'video'} was NOT uploaded or published.
+              </div>
               <p className="text-[11px] text-zinc-400">
-                Your upload details remain saved — tap Retry Payment to try again.
+                Your details remain saved — tap Retry Payment to try again.
               </p>
             </div>
             <div className="space-y-2 pt-1">

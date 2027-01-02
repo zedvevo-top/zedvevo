@@ -23,11 +23,13 @@ import { initiateLipilaCardPaymentApi } from '../services/auditLogService';
 import {
   AFRICAN_AND_GLOBAL_COUNTRIES,
   ZAMBIA_COUNTRY,
+  ensureCountryCode,
   fetchDetectedCountryInfo,
   findCountryInfo,
   formatZmwWithLocal,
   isZambiaCountry,
 } from '../utils/africanCountries';
+import { MobileMoneyPhoneInput } from './MobileMoneyPhoneInput';
 
 const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
   { name: 'MTN Mobile Money', hint: '096 / 076' },
@@ -169,8 +171,9 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
         return;
       }
 
+      const ensuredPhone = ensureCountryCode(phoneNumber, selectedCountry);
       const res = await initiateMembershipPaymentApi({
-        phoneNumber: phoneNumber.trim(),
+        phoneNumber: ensuredPhone.formatted,
         method: network,
         displayName,
       });
@@ -311,19 +314,15 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                       </button>
                     ))}
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-zinc-200 mb-1">
-                      Mobile Money Number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder={`e.g. ${selectedCountry.dialCode}971234567 or +260971234567`}
-                      className="w-full bg-[#151520] border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#C8F900]"
-                    />
-                  </div>
+                  <MobileMoneyPhoneInput
+                    label="Mobile Money Number"
+                    value={phoneNumber}
+                    onChange={setPhoneNumber}
+                    countryCode={selectedCountry.code}
+                    onCountryChange={(c) => setCountryCode(c.code)}
+                    onNetworkDetected={(net) => setNetwork(net)}
+                    required
+                  />
                 </>
               )}
 

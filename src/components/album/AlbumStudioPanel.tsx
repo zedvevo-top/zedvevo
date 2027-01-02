@@ -28,6 +28,8 @@ import {
   type AlbumReleaseType,
   type AlbumTrackInput,
 } from '../../services/albumService';
+import { MobileMoneyPhoneInput } from '../MobileMoneyPhoneInput';
+import { ZAMBIA_COUNTRY, ensureCountryCode } from '../../utils/africanCountries';
 
 const GENRES = ['Afrobeats', 'Zed Hip-Hop', 'Kalindula', 'Amapiano', 'Gospel', 'R&B', 'Dancehall', 'Reggae', 'Pop', 'Traditional', 'Other'];
 const NETWORKS: MobileMoneyNetwork[] = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'];
@@ -261,7 +263,9 @@ export const AlbumStudioPanel: React.FC = () => {
         tracks: validTracks,
         paymentMode: payMode,
         method: network,
-        phoneNumber: phoneNumber.trim(),
+        phoneNumber: phoneNumber.trim()
+          ? ensureCountryCode(phoneNumber, ZAMBIA_COUNTRY).formatted
+          : '',
         customerEmail: firebaseUser?.email || currentProfile?.contactEmail || undefined,
         customerName: currentProfile?.displayName || undefined,
       });
@@ -534,11 +538,16 @@ export const AlbumStudioPanel: React.FC = () => {
                 </button>
               </div>
               {payMode === 'mobile_money' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select value={network} onChange={(e) => setNetwork(e.target.value as MobileMoneyNetwork)} className="bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-[#C8F900]">
+                <div className="space-y-2.5">
+                  <select value={network} onChange={(e) => setNetwork(e.target.value as MobileMoneyNetwork)} className="w-full sm:w-auto bg-[#151520] border border-white/15 text-white rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:border-[#C8F900]">
                     {NETWORKS.map((n) => <option key={n} value={n} className="bg-[#151520] text-white">{n}</option>)}
                   </select>
-                  <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Mobile Money number (e.g. 0971234567)" className="bg-[#151520] border border-white/15 text-white placeholder:text-zinc-500 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#C8F900]" />
+                  <MobileMoneyPhoneInput
+                    value={phoneNumber}
+                    onChange={setPhoneNumber}
+                    onNetworkDetected={(net) => setNetwork(net)}
+                    required
+                  />
                 </div>
               )}
             </div>

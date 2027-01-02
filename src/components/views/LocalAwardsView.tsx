@@ -48,6 +48,8 @@ import {
 } from '../../services/uploadService';
 import awardsHeroFallback from '../../assets/images/hero_zedvevo_awards_1797167435757.jpg';
 import { SmartImage } from '../SmartImage';
+import { MobileMoneyPhoneInput } from '../MobileMoneyPhoneInput';
+import { ZAMBIA_COUNTRY, ensureCountryCode } from '../../utils/africanCountries';
 
 const MOBILE_NETWORKS: Array<{ id: MobileMoneyNetwork; label: string; hint: string }> = [
   { id: 'MTN Mobile Money', label: 'MTN MoMo', hint: '096 / 076' },
@@ -692,7 +694,9 @@ export const LocalAwardsView: React.FC = () => {
         categoryId: targetNominee.categoryId,
         nomineeId: targetNominee.id,
         voteQuantity: qty,
-        phoneNumber: votePhone.trim() || undefined,
+        phoneNumber: votePhone.trim()
+          ? ensureCountryCode(votePhone, ZAMBIA_COUNTRY).formatted
+          : undefined,
         paymentMethod: voteNetwork,
         voterName: voterName.trim() || undefined,
       });
@@ -934,7 +938,11 @@ export const LocalAwardsView: React.FC = () => {
         campaignId: selectedCampaign.id,
         categoryId: regCategoryId,
         fullName: regName.trim(),
-        phoneNumber: regPhone.trim() || (isAdmin ? 'Admin' : ''),
+        phoneNumber: regPhone.trim()
+          ? ensureCountryCode(regPhone, ZAMBIA_COUNTRY).formatted
+          : isAdmin
+            ? 'Admin'
+            : '',
         email: regEmail.trim() || undefined,
         bio: regBio.trim(),
         location: regLocation.trim() || undefined,
@@ -1854,22 +1862,13 @@ export const LocalAwardsView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-white block">
-                        Zambian Mobile Money Number *
-                      </label>
-                      <div className="relative">
-                        <Phone className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="tel"
-                          required
-                          value={votePhone}
-                          onChange={(e) => setVotePhone(e.target.value)}
-                          placeholder="e.g. 0977123456 or +260977123456"
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white placeholder:text-zinc-500"
-                        />
-                      </div>
-                    </div>
+                    <MobileMoneyPhoneInput
+                      label="Mobile Money Number *"
+                      value={votePhone}
+                      onChange={setVotePhone}
+                      onNetworkDetected={(net) => setVoteNetwork(net)}
+                      required
+                    />
                   </>
                 )}
 
@@ -2031,22 +2030,14 @@ export const LocalAwardsView: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-white block">
-                      {isAdmin ? 'Phone Number (Optional for Admin)' : 'Phone Number *'}
-                    </label>
-                    <div className="relative">
-                      <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="tel"
-                        required={!isAdmin}
-                        value={regPhone}
-                        onChange={(e) => setRegPhone(e.target.value)}
-                        placeholder="0977123456"
-                        className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#151520] border border-white/15 text-xs font-semibold text-white placeholder:text-zinc-500"
-                      />
-                    </div>
-                  </div>
+                  <MobileMoneyPhoneInput
+                    label={isAdmin ? 'Phone Number (Optional for Admin)' : 'Phone Number *'}
+                    value={regPhone}
+                    onChange={setRegPhone}
+                    onNetworkDetected={(net) => setRegNetwork(net)}
+                    required={!isAdmin}
+                    inputClassName="text-xs py-2.5"
+                  />
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-white block">Email Address (Optional)</label>
                     <div className="relative">

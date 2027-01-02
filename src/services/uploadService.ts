@@ -2451,6 +2451,100 @@ export async function fetchMyLipilaTransactionsApi(): Promise<MyLipilaTransactio
   return Array.isArray(data.transactions) ? data.transactions : [];
 }
 
+export interface SongPipelineItem {
+  paymentId: string;
+  paymentReference: string;
+  songId: string | null;
+  amount: number;
+  currency: string;
+  paymentStatus: 'PENDING' | 'SUCCESSFUL' | 'FAILED';
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  uploadStatus: 'PENDING' | 'QUEUED' | 'UPLOADING' | 'PUBLISHED' | 'FAILED' | null;
+  queueStatus: 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | null;
+  attempts: number;
+  errorMessage: string | null;
+  publishedAt: string | null;
+  nextRetryAt: string | null;
+  title?: string;
+  uploadId?: string;
+  contentId?: string;
+  failureReason?: string;
+}
+
+export async function fetchSongUploadPipelineApi(): Promise<{
+  items: SongPipelineItem[];
+  missingTable: boolean;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { items: [], missingTable: false };
+  const token = await user.getIdToken().catch(() => '');
+  if (!token) return { items: [], missingTable: false };
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  const res = await fetch('/api/payments/song-pipeline', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
+    },
+    cache: 'no-store',
+  }).catch(() => null);
+  if (!res || !res.ok) return { items: [], missingTable: false };
+  const data = (await res.json().catch(() => ({}))) as {
+    items?: SongPipelineItem[];
+    missingTable?: boolean;
+  };
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    missingTable: Boolean(data.missingTable),
+  };
+}
+
+export async function retrySongPublishJobApi(paymentReference: string): Promise<{
+  ok: boolean;
+  error?: string;
+  paymentReference?: string;
+  uploadAuthToken?: string;
+  uploadId?: string;
+  title?: string;
+  amount?: number;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { ok: false, error: 'Please sign in first.' };
+  const token = await user.getIdToken().catch(() => '');
+  if (!token) return { ok: false, error: 'Authentication expired. Please sign in again.' };
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  const res = await fetch('/api/payments/song-pipeline/retry', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
+    },
+    body: JSON.stringify({ paymentReference }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    paymentReference?: string;
+    uploadAuthToken?: string;
+    uploadId?: string;
+    title?: string;
+    amount?: number;
+  };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || 'Could not retry song publish job.' };
+  }
+  return {
+    ok: true,
+    paymentReference: data.paymentReference || paymentReference,
+    uploadAuthToken: data.uploadAuthToken,
+    uploadId: data.uploadId,
+    title: data.title,
+    amount: data.amount,
+  };
+}
+
 export async function fetchAdminLipilaLedger() {
   const sbToken = await getSupabaseAccessToken().catch(() => null);
   const res = await fetchWithAdminTokenRetry('/api/payments/lipila/ledger', (token) => ({
